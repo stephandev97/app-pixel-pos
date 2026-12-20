@@ -5,8 +5,8 @@ import { useDispatch } from 'react-redux';
 
 import { pb } from '../../lib/pb';
 import { toggleConfig, toggleDailyStats } from '../../redux/actions/actionsSlice';
+import { aggregateDailyStatsProducts } from '../../utils/dailyStatsProducts';
 import { formatPrice } from '../../utils/formatPrice';
-import { getSmoothieFlavor } from '../../components/Orders/baristaRecipesData';
 import {
   aggregateDailyDocs,
   fetchDailyStatsInRange,
@@ -52,6 +52,7 @@ export default function DailyStats() {
   const [loadingFlavors, setLoadingFlavors] = useState(false); // <-- NUEVO ESTADO
   const [dailyOrders, setDailyOrders] = useState([]); // <-- órdenes cargadas del período
   const [showOrdersList, setShowOrdersList] = useState(false); // toggle para expandir lista de pedidos
+  const [expandedProducts, setExpandedProducts] = useState({});
 
   const flavorsMap = {};
 
@@ -110,6 +111,7 @@ export default function DailyStats() {
       setFlavorsList({ top: [], bottom: [] });
       setDailyOrders([]);
       setShowOrdersList(false);
+      setExpandedProducts({});
       return;
     }
 
@@ -128,7 +130,11 @@ export default function DailyStats() {
           filter = `businessDate = "${detail.day}"`;
         }
 
-        const orders = await pb.collection('orders').getFullList({ filter, sort: '-created' });
+        const orders = await pb.collection('orders').getFullList({
+          filter,
+          sort: '-created',
+          fields: 'id,numeracion,name,direccion,hora,total,items,created',
+        });
         setDailyOrders(orders);
 
         const counts = {};
@@ -196,15 +202,15 @@ export default function DailyStats() {
     if (!detail) return [];
 
     if (dailyOrders && dailyOrders.length > 0) {
-      const map = {};
+      const normalizedItems = [];
       dailyOrders.forEach((order) => {
-        const items = Array.isArray(order.items) ? order.items : [];
-        items.forEach((it) => {
+        const orderItems = Array.isArray(order.items) ? order.items : [];
+        orderItems.forEach((it) => {
           const baseName = (it.name || 'Producto').trim();
           const itLower = baseName.toLowerCase();
           const isSm =
             itLower.includes('smoothie') || String(it.category || '').toLowerCase().includes('smoothie');
-          const smFl = isSm ? getSmoothieFlavor(it) : '';
+          const smFl = isSm ? it.smoothieFlavor || it.sabor || it.flavor || '' : '';
           const sz = isSm ? '12oz' : (it.size || it.medida || '');
           const exList = [];
           if (Array.isArray(it.extras)) {
@@ -216,58 +222,54 @@ export default function DailyStats() {
           if (it.leche_almendras && !exList.some((e) => /almendra/i.test(e))) exList.push('Leche Almendras');
           if (it.extra_shot && !exList.some((e) => /shot/i.test(e))) exList.push('Extra Shot');
 
-          const key = `${baseName}__${sz}__${smFl}__${exList.sort().join('|')}`;
-          if (!map[key]) {
-            map[key] = {
-              name: baseName,
-              size: sz,
-              smoothieFlavor: smFl,
-              extras: exList,
-              qty: 0,
-            };
-          }
-          map[key].qty += Number(it.quantity || it.qty || 1) || 1;
+          normalizedItems.push({
+            ...it,
+            name: baseName,
+            size: sz,
+            smoothieFlavor: smFl,
+            extras: exList,
+            qty: Number(it.quantity || it.qty || 1) || 1,
+          });
         });
       });
 
-      return Object.values(map).sort((a, b) => b.qty - a.qty);
+      return aggregateDailyStatsProducts(normalizedItems);
     }
 
     const itemsMap = detail?.itemsCount || {};
-    return Object.entries(itemsMap)
-      .map(([rawKey, qty]) => {
-        let name = rawKey;
-        let size = '';
-        let extras = [];
-        let smoothieFlavor = '';
+    const items = Object.entries(itemsMap).map(([rawKey, qty]) => {
+      let name = rawKey;
+      let size = '';
+      let extras = [];
+      let smoothieFlavor = '';
 
-        const extrasMatch = name.match(/\[\+\s*([^\]]+)\]/);
-        if (extrasMatch) {
-          extras = extrasMatch[1]
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-          name = name.replace(/\[\+\s*([^\]]+)\]/, '').trim();
+      const extrasMatch = name.match(/\[\+\s*([^\]]+)\]/);
+      if (extrasMatch) {
+        extras = extrasMatch[1]
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        name = name.replace(/\[\+\s*([^\]]+)\]/, '').trim();
+      }
+
+      const sizeMatch = name.match(/\((\d+oz|mini|plus|ultra)\)/i);
+      if (sizeMatch) {
+        size = sizeMatch[1];
+        name = name.replace(/\((\d+oz|mini|plus|ultra)\)/i, '').trim();
+      }
+
+      if (name.toLowerCase().includes('smoothie')) {
+        if (!size) size = '12oz';
+        const smParts = name.split(' - ');
+        if (smParts.length > 1) {
+          smoothieFlavor = smParts[1].trim();
+          name = smParts[0].trim();
         }
+      }
 
-        const sizeMatch = name.match(/\((\d+oz|mini|plus|ultra)\)/i);
-        if (sizeMatch) {
-          size = sizeMatch[1];
-          name = name.replace(/\((\d+oz|mini|plus|ultra)\)/i, '').trim();
-        }
-
-        if (name.toLowerCase().includes('smoothie')) {
-          if (!size) size = '12oz';
-          const smParts = name.split(' - ');
-          if (smParts.length > 1) {
-            smoothieFlavor = smParts[1].trim();
-            name = smParts[0].trim();
-          }
-        }
-
-        return { name, qty: nz(qty), size, extras, smoothieFlavor };
-      })
-      .sort((a, b) => b.qty - a.qty);
+      return { name, qty: nz(qty), size, extras, smoothieFlavor, sabor: smoothieFlavor };
+    });
+    return aggregateDailyStatsProducts(items);
   }, [detail, dailyOrders]);
 
   // --------- RENDER ---------
@@ -618,48 +620,95 @@ export default function DailyStats() {
                 <span style={rowLabel}>Items vendidos</span>
                 <strong style={rowValue}>{richItemsList.reduce((a, b) => a + b.qty, 0)}</strong>
               </div>
-              {richItemsList.map((it, idx) => (
-                <div key={idx} style={{ ...rowLine, paddingLeft: 12, alignItems: 'flex-start' }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 }}>
-                    <span style={{ fontWeight: 500, color: '#111' }}>{it.name}</span>
-                    {it.size && (
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          color: '#334155',
-                          background: '#f1f5f9',
-                          border: '1px solid #cbd5e1',
-                          padding: '1px 6px',
-                          borderRadius: 4,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3,
-                        }}
-                      >
-                        <CupSoda size={10} strokeWidth={2.4} /> {it.size}
-                      </span>
-                    )}
-                    {it.extras && it.extras.map((ex, i) => (
-                      <span
-                        key={i}
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          color: '#b45309',
-                          background: '#fffbeb',
-                          border: '1px solid #fef3c7',
-                          padding: '1px 6px',
-                          borderRadius: 4,
-                        }}
-                      >
-                        + {ex}
-                      </span>
+              {richItemsList.map((it, idx) => {
+                const isExpanded = Boolean(expandedProducts[it.name]);
+                return (
+                  <div key={`${it.name}-${idx}`} style={{ display: 'grid', gap: 4 }}>
+                    <div style={{ ...rowLine, paddingLeft: 12, alignItems: 'flex-start' }}>
+                      {it.grouped ? (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedProducts((current) => ({
+                              ...current,
+                              [it.name]: !current[it.name],
+                            }))
+                          }
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            flex: 1,
+                            minWidth: 0,
+                            padding: 0,
+                            border: 0,
+                            background: 'transparent',
+                            color: '#111',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            font: 'inherit',
+                          }}
+                        >
+                          <ChevronRight
+                            size={14}
+                            style={{ transform: isExpanded ? 'rotate(90deg)' : 'none', flexShrink: 0 }}
+                          />
+                          <span style={{ fontWeight: 500 }}>{it.name}</span>
+                          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                            {isExpanded ? 'Ocultar sabores' : 'Ver sabores'}
+                          </span>
+                        </button>
+                      ) : (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 }}>
+                          <span style={{ fontWeight: 500, color: '#111' }}>{it.name}</span>
+                          {it.size && (
+                            <span
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                color: '#334155',
+                                background: '#f1f5f9',
+                                border: '1px solid #cbd5e1',
+                                padding: '1px 6px',
+                                borderRadius: 4,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                              }}
+                            >
+                              <CupSoda size={10} strokeWidth={2.4} /> {it.size}
+                            </span>
+                          )}
+                          {it.extras && it.extras.map((ex, i) => (
+                            <span
+                              key={i}
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                color: '#b45309',
+                                background: '#fffbeb',
+                                border: '1px solid #fef3c7',
+                                padding: '1px 6px',
+                                borderRadius: 4,
+                              }}
+                            >
+                              + {ex}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <span style={{ fontWeight: 700, flexShrink: 0 }}>x{it.qty}</span>
+                    </div>
+                    {it.grouped && isExpanded && it.flavors.map((flavor) => (
+                      <div key={flavor.name} style={{ ...rowLine, paddingLeft: 36, fontSize: '0.9em' }}>
+                        <span style={{ color: '#64748b' }}>{flavor.name}</span>
+                        <span style={{ fontWeight: 600, flexShrink: 0 }}>x{flavor.qty}</span>
+                      </div>
                     ))}
                   </div>
-                  <span style={{ fontWeight: 700, flexShrink: 0 }}>x{it.qty}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* --- SECCIÓN NUEVA: SABORES MÁS VENDIDOS --- */}

@@ -11,20 +11,34 @@ const dangerSoft = 'rgba(210,0,98,0.15)';
 const border = 'rgba(255,255,255,0.06)';
 
 export const Container = styled.div`
+  flex: 1 1 auto;
   width: 100%;
-  min-height: 100%;
+  min-height: 0;
   background: ${bg};
   color: ${text};
   overflow-x: hidden;
-  padding: 24px 16px 48px;
+  overflow-y: auto;
+  scrollbar-width: auto;
+  padding: 16px 16px 24px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
+
+  &::-webkit-scrollbar {
+    display: block !important;
+    width: 9px !important;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.42);
+    border-radius: 6px;
+  }
 `;
 
 // limita el ancho útil y centra
 export const PageInner = styled.div`
+  flex-shrink: 0;
   width: 100%;
   max-width: 440px;
   margin: 0 auto;
@@ -39,7 +53,7 @@ export const TitlePage = styled.div`
   font-size: clamp(22px, 3vw, 28px);
   font-weight: 800;
   letter-spacing: -0.02em;
-  margin: 8px 0 20px;
+  margin: 4px 0 14px;
   text-align: center;
   display: flex;
   align-items: center;
@@ -55,7 +69,7 @@ export const TitlePage = styled.div`
 export const ContainerPages = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 6px;
   width: 100%;
   max-width: 420px;
   margin: 0 auto;
@@ -68,12 +82,13 @@ export const ButtonPage = styled.button`
   cursor: pointer;
   background: ${card};
   border: 1px solid ${border};
-  border-radius: 14px;
-  padding: 10px 14px;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 11px;
+  gap: 8px;
   width: 100%;
   box-sizing: border-box;
   position: relative;
@@ -130,9 +145,9 @@ export const ButtonPage = styled.button`
 `;
 
 export const IconButton = styled.div`
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   background: ${card2};

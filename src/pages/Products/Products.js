@@ -821,7 +821,7 @@ function applyRealtimeChange(prev, e) {
 
 export default function Products() {
   const dispatch = useDispatch();
-  const showTabCafeteria = useSelector((s) => s.actions?.showTabCafeteria ?? false);
+  const showTabCafeteria = useSelector((s) => s.actions?.showTabCafeteria ?? true);
 
 
   const [downloadProgress, setDownloadProgress] = useState(null);
@@ -916,7 +916,7 @@ export default function Products() {
     []
   );
 
-  const [activeTab, setActiveTab] = useState('helados'); // 'helados' | 'cafeteria'
+  const [activeTab, setActiveTab] = useState(showTabCafeteria ? 'cafeteria' : 'helados');
 
   useEffect(() => {
     if (!showTabCafeteria && activeTab === 'cafeteria') {

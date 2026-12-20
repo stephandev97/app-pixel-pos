@@ -52,6 +52,11 @@ export default function Sidebar() {
   const showSectionNotes = useSelector((s) => s.actions?.showSectionNotes ?? true);
   const showSectionTvSabores = useSelector((s) => s.actions?.showSectionTvSabores ?? true);
   const showSectionCafeCosts = useSelector((s) => s.actions?.showSectionCafeCosts ?? false);
+  // Repartidores es un acceso independiente: se muestra cuando el flujo de
+  // envío requiere elegir un repartidor desde el modal de "Enviar pedido".
+  const requireDeliveryAssignment = useSelector(
+    (s) => s.actions?.requireDeliveryAssignment === true
+  );
   const isTestMode = useSelector((s) => s.actions?.isTestMode);
   const isAdmin = useSelector((s) => s.actions?.isAdmin);
   const simulatedPendingOrder = useSelector((s) => s.actions?.simulatedPendingOrder);
@@ -164,7 +169,7 @@ export default function Sidebar() {
           </Item>
         )}
 
-        {showSectionOrders && (
+        {requireDeliveryAssignment && (
           <Item
             aria-label="Repartidores"
             data-active={activeDeliveryTracking}

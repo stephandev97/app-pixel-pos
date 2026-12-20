@@ -266,7 +266,9 @@ export default function ProductInfoIcon({
 
   // 3. Fallback: if not in curated list, extract ingredients from recipe without grams/ml
   if (!displayDesc || displayContains.length === 0) {
-    const rawLines = (recipe12oz || recipe8oz || recipe16oz || '').split('\n');
+    const rawLines = (recipe12oz || recipe8oz || recipe16oz || '')
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('__PIXEL_BARISTA_RECIPE_V1__:'));
     const autoIngredients = rawLines.map(cleanIngredientName).filter(Boolean);
     if (displayContains.length === 0 && autoIngredients.length > 0) {
       displayContains = autoIngredients;

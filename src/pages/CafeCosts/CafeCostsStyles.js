@@ -54,6 +54,9 @@ export const Container = styled.div`
 `;
 
 export const Header = styled.div`
+  /* El encabezado acompaña el desplazamiento de cada pestaña. */
+  position: static;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: stretch;

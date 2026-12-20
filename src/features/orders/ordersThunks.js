@@ -253,7 +253,12 @@ export const removeOrderFromBoth = createAsyncThunk(
               ? { [method]: revenueAmount }
               : {};
 
-      const { mode, address } = detectFulfillment(target.direccion);
+      const { mode, address } = target?.mode
+        ? {
+            mode: target.mode,
+            address: target.mode === 'delivery' ? target.address || target.direccion : null,
+          }
+        : detectFulfillment(target.direccion);
 
       await upsertDailyStatsJsonSmart({
         day,

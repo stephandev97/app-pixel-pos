@@ -4,6 +4,7 @@ import { pb } from '../../lib/pb';
 import { getOrdersCollectionName, isTestOrdersCollection } from '../../lib/ordersCollection';
 import { isBaristaOrder } from '../../utils/cafeStockSync';
 import { broadcastLanOrder, sendLanBaristaStatus } from '../../utils/lanSyncClient';
+import { syncOrderPrintStatus } from '../../utils/orderPrintStatus';
 import { playBaristaNotificationSound } from '../../utils/soundNotifications';
 import { notifyWindowsOfAppOrder } from '../../utils/windowsNotifications';
 import {
@@ -16,6 +17,12 @@ import {
 
 // ---------- Helpers de persistencia ----------
 const PENDING_KEY = 'orders_pending_v1';
+
+const buildTodayOrdersFilter = (businessDate, showAppOrders) => {
+  const filters = [`businessDate = "${businessDate}"`];
+  if (!showAppOrders) filters.push('source != "app"');
+  return filters.join(' && ');
+};
 
 function normalizePaymentFields({
   pago,
@@ -172,10 +179,11 @@ const pbToOrder = (rec) => ({
 
 export const hydrateOrdersFromPocket = createAsyncThunk(
   'orders/hydrate',
-  async ({ page = 1, perPage = 10 }, { rejectWithValue }) => {
+  async ({ page = 1, perPage = 10 }, { getState, rejectWithValue }) => {
     try {
       const startOfBusinessDay = computeBusinessDate(new Date(), 3);
-      const filter = `businessDate = "${startOfBusinessDay}"`;
+      const showAppOrders = getState()?.actions?.showAppOrders === true;
+      const filter = buildTodayOrdersFilter(startOfBusinessDay, showAppOrders);
       const collection = getOrdersCollectionName();
 
       const list = await pb.collection(collection).getList(page, perPage, {
@@ -217,7 +225,8 @@ export const fetchMoreOrders = createAsyncThunk(
 
       const nextPage = pagination.page + 1;
       const startOfBusinessDay = computeBusinessDate(new Date(), 3);
-      const filter = `businessDate = "${startOfBusinessDay}"`;
+      const showAppOrders = getState()?.actions?.showAppOrders === true;
+      const filter = buildTodayOrdersFilter(startOfBusinessDay, showAppOrders);
 
       const collection = getOrdersCollectionName();
       const list = await pb.collection(collection).getList(nextPage, 10, {
@@ -234,14 +243,15 @@ export const fetchMoreOrders = createAsyncThunk(
 
 export const hydrateAllTodayOrders = createAsyncThunk(
   'orders/hydrateAllToday',
-  async (_, { rejectWithValue }) => {
+  async ({ collection: requestedCollection } = {}, { getState, rejectWithValue }) => {
     try {
       const startOfBusinessDay = computeBusinessDate(new Date(), 3);
-      const filter = `businessDate = "${startOfBusinessDay}"`;
+      const showAppOrders = getState()?.actions?.showAppOrders === true;
+      const filter = buildTodayOrdersFilter(startOfBusinessDay, showAppOrders);
       const perPage = 20;
       let page = 1;
       let allItems = [];
-      const collection = getOrdersCollectionName();
+      const collection = requestedCollection || getOrdersCollectionName();
 
       const first = await pb.collection(collection).getList(page, perPage, {
         filter,
@@ -277,10 +287,11 @@ export const hydrateAllTodayOrders = createAsyncThunk(
 
 export const fetchTodayPendingOrders = createAsyncThunk(
   'orders/fetchTodayPendingOrders',
-  async (_, { rejectWithValue }) => {
+  async (_, { getState, rejectWithValue }) => {
     try {
       const startOfBusinessDay = computeBusinessDate(new Date(), 3);
-      const filter = `businessDate = "${startOfBusinessDay}" && direccion != "Retiro" && copied != true`;
+      const showAppOrders = getState()?.actions?.showAppOrders === true;
+      const filter = `${buildTodayOrdersFilter(startOfBusinessDay, showAppOrders)} && direccion != "Retiro" && copied != true`;
 
       const collection = getOrdersCollectionName();
       const res = await pb.collection(collection).getList(1, 50, {
@@ -440,7 +451,12 @@ export const removeOrderFromBoth = createAsyncThunk(
               : method
                 ? { [method]: revenueAmount }
                 : {};
-        const { mode, address } = detectFulfillment(target.direccion);
+        const { mode, address } = target?.mode
+          ? {
+              mode: target.mode,
+              address: target.mode === 'delivery' ? target.address || target.direccion : null,
+            }
+          : detectFulfillment(target.direccion);
 
         await pb.collection('order_deletions').create({
           orderId: target.id,
@@ -499,7 +515,12 @@ export const removeOrderFromBoth = createAsyncThunk(
               ? { [method]: revenueAmount }
               : {};
 
-      const { mode, address } = detectFulfillment(target.direccion);
+      const { mode, address } = target?.mode
+        ? {
+            mode: target.mode,
+            address: target.mode === 'delivery' ? target.address || target.direccion : null,
+          }
+        : detectFulfillment(target.direccion);
 
       await upsertDailyStatsJsonSmart({
         day,
@@ -538,11 +559,13 @@ export const removeOrderFromBoth = createAsyncThunk(
 
 export const subscribeOrdersRealtime = createAsyncThunk(
   'orders/subscribeRealtime',
-  async (_, { dispatch }) => {
+  async ({ collection: requestedCollection, showAppOrders = true, onlyBarista = false } = {}, { dispatch }) => {
     try {
-      const unsub = await pb.collection(getOrdersCollectionName()).subscribe('*', (e) => {
+      const collection = requestedCollection || getOrdersCollectionName();
+      const unsub = await pb.collection(collection).subscribe('*', (e) => {
         if (e.action === 'create' || e.action === 'update') {
           const ord = pbToOrder(e.record);
+          if (onlyBarista && !isBaristaOrder(ord)) return;
           dispatch(ordersSlice.actions.upsertOrder(ord));
           if (e.action === 'create' && String(ord.source || '').trim().toLowerCase() === 'app') {
             notifyWindowsOfAppOrder(ord);
@@ -553,7 +576,7 @@ export const subscribeOrdersRealtime = createAsyncThunk(
         } else if (e.action === 'delete') {
           dispatch(ordersSlice.actions.removeOrderById(e.record.id));
         }
-      });
+      }, showAppOrders ? undefined : { filter: 'source != "app"' });
       return unsub;
     } catch (err) {
       console.error('Failed to subscribe to orders:', err);
@@ -794,7 +817,7 @@ export const updateOrderPayment = createAsyncThunk(
 
 export const setOrderBaristaStatus = createAsyncThunk(
   'orders/setBaristaStatus',
-  async ({ id, baristaDone }, { dispatch, rejectWithValue }) => {
+  async ({ id, baristaDone, collection: requestedCollection }, { dispatch, rejectWithValue }) => {
     // 1) Actualización inmediata en Redux local para respuesta visual instantánea
     dispatch(ordersSlice.actions.upsertOrder({ id, baristaDone: !!baristaDone }));
 
@@ -810,7 +833,7 @@ export const setOrderBaristaStatus = createAsyncThunk(
     // 3) Actualizar PocketBase para que replique a todos los dispositivos por realtime
     try {
       const updated = await pb
-        .collection(getOrdersCollectionName())
+        .collection(requestedCollection || getOrdersCollectionName())
         .update(id, { baristaDone: !!baristaDone });
       const order = pbToOrder(updated);
       dispatch(ordersSlice.actions.upsertOrder(order));
@@ -818,15 +841,28 @@ export const setOrderBaristaStatus = createAsyncThunk(
       return { id, baristaDone: !!updated.baristaDone };
     } catch (err) {
       console.warn('Error al actualizar baristaDone en PocketBase:', err);
-      return { id, baristaDone: !!baristaDone, offline: true };
+      // No dejar la comanda como lista solo en esta PC si PocketBase rechazó
+      // el cambio. Se revierte también por LAN para conservar una única verdad.
+      const previousValue = !baristaDone;
+      dispatch(ordersSlice.actions.upsertOrder({ id, baristaDone: previousValue }));
+      sendLanBaristaStatus(id, previousValue);
+      broadcastLanOrder({ id, baristaDone: previousValue }, 'update');
+      return rejectWithValue(err?.message || 'No se pudo guardar el estado del barista');
     }
   }
 );
 
 export const updateOrderProgress = createAsyncThunk(
   'orders/updateProgress',
-  async ({ id, progress }, { dispatch, rejectWithValue }) => {
+  async ({ id, progress }, { dispatch, getState, rejectWithValue }) => {
     const timestamp = new Date().toISOString();
+    const ordersState = getState()?.orders;
+    const targetOrder = [...(ordersState?.orders || []), ...(ordersState?.testOrders || [])]
+      .find((order) => String(order?.id) === String(id));
+    const completeBarista =
+      (progress === 'dispatched' || progress === 'ready') &&
+      isBaristaOrder(targetOrder) &&
+      !targetOrder?.baristaDone;
     const enviado =
       progress === 'dispatched' || progress === 'ready'
         ? timestamp
@@ -838,6 +874,7 @@ export const updateOrderProgress = createAsyncThunk(
     const progressUpdate = {
       id,
       progress,
+      ...(completeBarista ? { baristaDone: true } : {}),
       ...(enviado ? { enviado } : {}),
       ...(entregado ? { entregado } : {}),
     };
@@ -857,6 +894,7 @@ export const updateOrderProgress = createAsyncThunk(
     try {
       const updated = await pb.collection(getOrdersCollectionName()).update(id, {
         progress,
+        ...(completeBarista ? { baristaDone: true } : {}),
         ...(enviado ? { enviado } : {}),
         ...(entregado ? { entregado } : {}),
       });
@@ -866,6 +904,7 @@ export const updateOrderProgress = createAsyncThunk(
       return {
         id,
         progress: updated.progress,
+        baristaDone: !!updated.baristaDone,
         enviado: updated.enviado ?? null,
         entregado: updated.entregado ?? null,
       };
@@ -1184,11 +1223,7 @@ const ordersSlice = createSlice({
 
       // Migrar estado de impresión (local -> server)
       try {
-        const printedKey = `order-printed-${localId}`;
-        if (localStorage.getItem(printedKey) === 'true') {
-          localStorage.setItem(`order-printed-${serverOrder.id}`, 'true');
-          localStorage.removeItem(printedKey);
-        }
+        syncOrderPrintStatus(localId, serverOrder.id);
         // Migrar estado oculto
         const hiddenKey = `order-hidden-${localId}`;
         const hiddenVal = localStorage.getItem(hiddenKey);
@@ -1305,6 +1340,7 @@ const ordersSlice = createSlice({
     b.addCase(addOrderOnBoth.pending, (s) => {
       s.status = 'loading';
       s.error = null;
+      s.lastCreatedOrder = null;
     });
     b.addCase(addOrderOnBoth.fulfilled, (s, { payload }) => {
       s.status = 'succeeded';

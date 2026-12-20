@@ -64,6 +64,7 @@ import { logoBase64 as logo } from '../../utils/logoBase64';
 import { isBaristaItem } from '../../utils/cafeStockSync';
 import { getSmoothieFlavor, getCleanItemNote, getFormattedDrinkName, getCleanSizeLabel, getSizeBadgeInfo } from './baristaRecipesData';
 import { formatPrice } from '../../utils/formatPrice';
+import { markOrderPrinted, wasOrderPrinted } from '../../utils/orderPrintStatus';
 import { getOrderCashNet } from '../../utils/payments';
 import { getCachedPosPassword } from '../../utils/posPassword';
 import { computeBusinessDate } from '../../utils/stats';
@@ -189,6 +190,20 @@ const normalizeTicketText = (value) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const getIceCreamContainerLabel = (value) => {
+  const rawName = String(value || '').trim();
+  const normalized = normalizeTicketText(rawName);
+  if (!rawName || /\((?:cuarto|medio|kilo)\)/i.test(rawName)) return rawName;
+  if (/\b1\s*\/\s*4(?:\s*kg)?\b/.test(normalized) || normalized.includes('cuarto')) {
+    return `${rawName} (cuarto)`;
+  }
+  if (/\b1\s*\/\s*2(?:\s*kg)?\b/.test(normalized) || normalized.includes('medio')) {
+    return `${rawName} (medio)`;
+  }
+  if (/\b1\s*(?:kg|kilo)\b/.test(normalized)) return `${rawName} (kilo)`;
+  return rawName;
+};
+
 // Algunos productos guardan la variante también en `sabores`. Si ya quedó
 // incluida en el nombre ("Paleta Pistacho" o "Cookie Kinder"), no hace falta
 // repetirla debajo en el ticket.
@@ -227,32 +242,6 @@ const isShippingItem = (item) => {
       .replace(/[\u0300-\u036f]/g, '');
   return normalize(item?.name || item?.nombre).includes('envio') ||
     normalize(item?.category).includes('envio');
-};
-
-const isBaristaDrinkItem = (item) => {
-  const name = String(item?.name || item?.nombre || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const category = String(item?.category || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const isFoodOrBakery =
-    name.includes('tostado') ||
-    name.includes('medialuna') ||
-    name.includes('croissant') ||
-    name.includes('budin') ||
-    name.includes('cookie') ||
-    name.includes('galletita') ||
-    name.includes('tarta') ||
-    name.includes('alfajor') ||
-    name.includes('sandwich') ||
-    name.includes('panini') ||
-    name.includes('muffin') ||
-    name.includes('chipa') ||
-    category.includes('pasteler');
-  return isBaristaItem(item) && !isFoodOrBakery;
 };
 
 const CardOrders = React.memo(({
@@ -315,6 +304,7 @@ const CardOrders = React.memo(({
   const [statusPin, setStatusPin] = useState('');
   const [statusPinError, setStatusPinError] = useState('');
   const [deliveryConfirmationOpen, setDeliveryConfirmationOpen] = useState(false);
+  const [pendingConfirmationOpen, setPendingConfirmationOpen] = useState(false);
   const [pushStatus, setPushStatus] = useState(null);
   const [whatsAppCopied, setWhatsAppCopied] = useState(false);
   const doPrintRef = useRef(null);
@@ -485,6 +475,7 @@ const CardOrders = React.memo(({
   const [editPayOpen, setEditPayOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deliveryCopyOpen, setDeliveryCopyOpen] = useState(false);
+  const [deliverySendChoiceOpen, setDeliverySendChoiceOpen] = useState(false);
   const [deliveryUsers, setDeliveryUsers] = useState([]);
   const [deliveryUsersLoading, setDeliveryUsersLoading] = useState(false);
   const [deliveryUsersError, setDeliveryUsersError] = useState('');
@@ -499,6 +490,9 @@ const CardOrders = React.memo(({
   const [isDismissing, setIsDismissing] = useState(false);
   const [localPay, setLocalPay] = useState(null);
   const [viewVersion, setViewVersion] = useState(0);
+  const requireDeliveryAssignment = useSelector(
+    (state) => state.actions?.requireDeliveryAssignment === true
+  );
   const viewPago = localPay?.pago ?? pago;
   const viewEf = localPay?.pagoEfectivo ?? Number(pagoEfectivo || 0);
   const viewMp = localPay?.pagoMp ?? Number(pagoMp || 0);
@@ -619,6 +613,7 @@ const CardOrders = React.memo(({
     () => (itemsNorm || []).some(isBaristaItem),
     [itemsNorm]
   );
+  const baristaDoneOnSend = hasBaristaItems && !baristaDone ? { baristaDone: true } : {};
 
   const currentStatusTheme = useMemo(() => {
     if (isAppOrder) {
@@ -998,10 +993,12 @@ const CardOrders = React.memo(({
             if (quickAction.key === 'preparing') {
               handlePrepareAndPrint();
             } else if (quickAction.key === 'dispatched' && !sentAnimationStage) {
-              // Antes de marcar como enviado, los deliveries (incluidos los
-              // pedidos de prueba de la app) deben elegir un repartidor.
               setDeliveryCopyError('');
-              setDeliveryCopyOpen(true);
+              if (requireDeliveryAssignment) {
+                setDeliveryCopyOpen(true);
+              } else {
+                setDeliverySendChoiceOpen(true);
+              }
             } else {
               handleSetProgress(quickAction.key);
             }
@@ -1254,7 +1251,68 @@ const CardOrders = React.memo(({
   const clickBtnCopy = async () => {
     if (!isDelivery) return;
     setDeliveryCopyError('');
-    setDeliveryCopyOpen(true);
+    if (requireDeliveryAssignment) {
+      setDeliveryCopyOpen(true);
+    } else {
+      setDeliverySendChoiceOpen(true);
+    }
+  };
+
+  const handleSendWithoutDelivery = async () => {
+    if (sentAnimationStage !== null || savingDeliveryAssignment) return;
+
+    const sentAt = new Date().toISOString();
+    setSavingDeliveryAssignment(true);
+    setDeliveryCopyError('');
+
+    try {
+      if (!isTest) {
+        await pb.collection(getOrdersCollectionName()).update(id, {
+          copied: true,
+          deliveryId: '',
+          ...baristaDoneOnSend,
+          ...(!isAppOrder ? { enviado: sentAt } : {}),
+        });
+      }
+
+      setDeliveryCopyOpen(false);
+      setDeliverySendChoiceOpen(false);
+      // Al marcar enviado también dejamos el texto listo para pegar en WhatsApp,
+      // igual que el flujo anterior de "Enviar pedido".
+      copyOrder();
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 1800);
+      sentFinalizedRef.current = false;
+      sentAnimationCompleteRef.current = () => {
+        dispatch(
+          upsertOrder({
+            id,
+            copied: true,
+            deliveryId: '',
+            ...baristaDoneOnSend,
+            ...(!isAppOrder ? { enviado: sentAt } : {}),
+          })
+        );
+        if (isAppOrder) handleSetProgress('dispatched');
+        window.dispatchEvent(
+          new CustomEvent('order-copied-changed', { detail: { id, copied: true } })
+        );
+      };
+      setSentAnimationStage('confirm');
+      localStorage.setItem(`order-copied-${id}`, 'true');
+    } catch (err) {
+      console.error('Error marcando pedido como enviado sin repartidor:', err);
+      setDeliveryCopyError('No se pudo marcar el pedido como enviado. Intentá nuevamente.');
+    } finally {
+      setSavingDeliveryAssignment(false);
+    }
+  };
+
+  const handleCopyDeliveryOnly = () => {
+    setDeliverySendChoiceOpen(false);
+    copyOrder();
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 1800);
   };
 
   const handleCopyWhatsAppPhone = async () => {
@@ -1344,20 +1402,9 @@ const CardOrders = React.memo(({
       ? isCopied
         ? (
           <span
-            onClick={async (e) => {
+            onClick={(e) => {
               e.stopPropagation();
-              if (window.confirm('¿Volver a marcar como pendiente?')) {
-                localStorage.removeItem(`order-copied-${id}`);
-                try {
-                  await pb.collection(getOrdersCollectionName()).update(id, { copied: false });
-                } catch (err) {}
-                dispatch(upsertOrder({ id, copied: false }));
-                try {
-                  window.dispatchEvent(
-                    new CustomEvent('order-copied-changed', { detail: { id, copied: false } })
-                  );
-                } catch (e) {}
-              }
+              setPendingConfirmationOpen(true);
             }}
             title="Click para volver a marcar como pendiente"
             style={{
@@ -1515,6 +1562,8 @@ const CardOrders = React.memo(({
               const cantidad = Number(it?.quantity ?? it?.qty ?? 1);
               const rawNombre = it?.name || it?.title || it?.label || '';
               const nombre = getFormattedDrinkName(it) || rawNombre;
+              const ticketNombre = getIceCreamContainerLabel(nombre);
+              const itemNameFontSize = ticketNombre.length > 20 ? '2.9mm' : ticketNombre.length > 16 ? '3.2mm' : '3.8mm';
               const sabores = getTicketFlavors(
                 it,
                 Array.isArray(it?.sabores) ? it.sabores.filter(Boolean) : [],
@@ -1541,11 +1590,22 @@ const CardOrders = React.memo(({
                       : {}),
                   }}
                 >
-                  <div style={{ display: 'flex', fontSize: '3.8mm' }}>
+                  <div style={{ display: 'flex', fontSize: '3.8mm', alignItems: 'baseline' }}>
                     <span style={{ width: '6mm', flexShrink: 0 }}>
                       {isStandaloneExtra ? '+' : cantidad > 0 ? cantidad : ''}
                     </span>
-                    <span style={{ flex: 1, textAlign: 'left' }}>{nombre}</span>
+                    <span
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: 'left',
+                        whiteSpace: 'nowrap',
+                        fontSize: itemNameFontSize,
+                        letterSpacing: '-0.03em',
+                      }}
+                    >
+                      {ticketNombre}
+                    </span>
                   </div>
                   {!isSm && !isCk && !!sabores.length && (
                     <div
@@ -1869,7 +1929,7 @@ const CardOrders = React.memo(({
           return false;
         }
       }
-      localStorage.setItem(`order-printed-${id}`, 'true');
+      markOrderPrinted(id);
 
       // Si es un pedido de la app web y aún está en pending o received, pasar a 'preparing'
       return true;
@@ -1887,9 +1947,7 @@ const CardOrders = React.memo(({
     if (isPrinting) return;
     const el = contentRef.current;
     if (!el) return;
-    const printedKey = `order-printed-${id}`;
-    const alreadyPrinted = localStorage.getItem(printedKey) === 'true';
-    if (alreadyPrinted) {
+    if (wasOrderPrinted(id)) {
       setConfirmPrintOpen(true);
       return;
     }
@@ -1937,7 +1995,9 @@ const CardOrders = React.memo(({
     });
 
     return Object.values(map).flatMap((item) => {
-      if (!isBarista || !isBaristaDrinkItem(item)) return [item];
+      // En la comanda Barista cada unidad se prepara de forma individual.
+      // Nunca consolidar cantidades como "2×", incluso en pastelería o extras.
+      if (!isBarista) return [item];
       const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
       return Array.from({ length: quantity }, (_, unitIndex) => ({
         ...item,
@@ -1977,7 +2037,14 @@ const CardOrders = React.memo(({
       }
     });
 
-    return Object.values(map);
+    return Object.values(map).flatMap((item) => {
+      const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
+      return Array.from({ length: quantity }, (_, unitIndex) => ({
+        ...item,
+        quantity: 1,
+        _unitNumber: unitIndex + 1,
+      }));
+    });
   }, [itemsNorm, isBarista]);
 
   if (isBarista) {
@@ -2152,8 +2219,6 @@ const CardOrders = React.memo(({
               </span>
             )}
 
-            {renderProgressControl(true)}
-
             {isTest && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                 {onDeleteTestOrder && (
@@ -2317,10 +2382,17 @@ const CardOrders = React.memo(({
               (it?.size || '').toLowerCase().includes('frio')
             );
             const isSmoothie = itNameLower.includes('smoothie') || String(it.category || '').toLowerCase().includes('smoothie');
+            const isMilkshake = itNameLower.includes('milkshake');
+            const isFrappe =
+              Boolean(it?.isFrappe) ||
+              String(it.category || '').toLowerCase().includes('frappe') ||
+              itNameLower.includes('frappe') ||
+              itNameLower.includes('frappé');
+            const isIced = itNameLower.includes('iced');
+            const hasSelfDescribingTemperature = isFrappe || isIced || isMilkshake || isSmoothie;
             const smoothieFlavor = isSmoothie ? getSmoothieFlavor(it) : '';
-            const sizeLabel = isSmoothie ? '12oz' : getCleanSizeLabel(it.size || it.medida || '');
+            const sizeLabel = getCleanSizeLabel(it.size || it.medida || '') || (isSmoothie ? '12oz' : '');
             const sizeBadge = getSizeBadgeInfo(sizeLabel);
-            const isLargeCup = Boolean(sizeBadge?.isLarge);
             const sabores = formatFlavorPortions(it.sabores);
 
             // Consolidar extras de array y propiedades booleanas
@@ -2377,17 +2449,6 @@ const CardOrders = React.memo(({
                   gap: 6,
                   paddingBottom: idx !== groupedItems.length - 1 ? 12 : 0,
                   borderBottom: idx !== groupedItems.length - 1 ? '1px solid #f4f4f5' : 'none',
-                  ...(isLargeCup
-                    ? {
-                        background: 'linear-gradient(90deg, rgba(243, 232, 255, 0.45) 0%, rgba(255, 255, 255, 0) 100%)',
-                        borderLeft: '3.5px solid #a855f7',
-                        paddingLeft: 8,
-                        borderRadius: 8,
-                        margin: '-2px 0',
-                        paddingTop: 4,
-                        paddingBottom: idx !== groupedItems.length - 1 ? 10 : 4,
-                      }
-                    : {}),
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -2452,45 +2513,6 @@ const CardOrders = React.memo(({
                         >
                           <CupSoda size={sizeBadge.isLarge ? 13 : 11.5} strokeWidth={2.6} />
                           <span>{sizeBadge.badgeText}</span>
-                          {sizeBadge.isLarge && (
-                            <span
-                              style={{
-                                background: sizeBadge.color,
-                                color: '#ffffff',
-                                fontSize: '0.62rem',
-                                fontWeight: 900,
-                                padding: '1px 5px',
-                                borderRadius: 4,
-                                marginLeft: 2,
-                                letterSpacing: '0.04em',
-                                lineHeight: 1.2,
-                              }}
-                            >
-                              MAXI
-                            </span>
-                          )}
-                        </span>
-                      )}
-
-                      {/* Badge Leche Almendras muy visible para Barista */}
-                      {hasAlmendras && (
-                        <span
-                          title="Preparación con Leche de Almendras (vegetal)"
-                          style={{
-                            fontSize: '0.74rem',
-                            fontWeight: 800,
-                            color: '#92400e',
-                            background: '#fef3c7',
-                            padding: '2px 8px',
-                            borderRadius: 6,
-                            border: '1.5px solid #fcd34d',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 3,
-                            boxShadow: '0 1px 3px rgba(146, 64, 14, 0.12)',
-                          }}
-                        >
-                          🥛 Leche Almendras
                         </span>
                       )}
 
@@ -2516,7 +2538,7 @@ const CardOrders = React.memo(({
                         </span>
                       )}
 
-                      {isDrink && (
+                      {isDrink && !hasSelfDescribingTemperature && (
                         isColdDrink ? (
                           <span
                             title="Bebida Fría"
@@ -2614,7 +2636,7 @@ const CardOrders = React.memo(({
                 </div>
 
                 {/* Modificadores / Extras / Vaso / Sabores / Notas (Sin duplicados con cabecera) */}
-                {(visibleExtras.length > 0 || it.vaso || (!isSmoothie && !isCookie && sabores.length > 0) || cleanNote) && (
+                {(hasAlmendras || visibleExtras.length > 0 || it.vaso || (!isSmoothie && !isCookie && sabores.length > 0) || cleanNote) && (
                   <div
                     style={{
                       paddingLeft: 33,
@@ -2647,6 +2669,26 @@ const CardOrders = React.memo(({
                     )}
 
                     {/* Extras especificados con badges claros (excluyendo los que ya están en cabecera) */}
+                    {hasAlmendras && (
+                      <span
+                        title="Preparación con leche de almendras"
+                        style={{
+                          color: '#92400e',
+                          background: '#fef3c7',
+                          border: '1px solid #fcd34d',
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          fontWeight: 700,
+                          fontSize: '0.74rem',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                        }}
+                      >
+                        🥛 Leche Almendras
+                      </span>
+                    )}
+
                     {visibleExtras.map((ex, i) => (
                       <span
                         key={i}
@@ -2683,7 +2725,7 @@ const CardOrders = React.memo(({
                           gap: 3,
                         }}
                       >
-                        🍨 {sabores.join(' + ')}
+                        {sabores.join(' + ')}
                       </span>
                     )}
 
@@ -2845,7 +2887,7 @@ const CardOrders = React.memo(({
                                 fontWeight: 700,
                               }}
                             >
-                              🍨 {oSabores.join(' + ')}
+                              {oSabores.join(' + ')}
                             </span>
                           )}
                           {oExtras.map((ex, eIdx) => (
@@ -2968,6 +3010,11 @@ const CardOrders = React.memo(({
               <Check size={16} strokeWidth={2.6} />
               <span>Marcar Listo</span>
             </button>
+          )}
+          {isAppOrder && (
+            <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-start' }}>
+              {renderProgressControl(true)}
+            </div>
           )}
         </div>
       </div>
@@ -3097,12 +3144,34 @@ const CardOrders = React.memo(({
               #{numeracion}
             </span>
             {scheduledStart && <div style={{ padding: '8px 12px', borderRadius: 9, background: '#eef2ff', color: '#4338ca', fontSize: 13, fontWeight: 700 }}>Programado · {scheduleLabel({ scheduledStart, scheduledEnd })}</div>}
-            {isAppOrder && renderProgressControl(true)}
             {deliveryStatusBadge}
             {pushNotificationBadge}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {isDelivery && !isOrderSent && (
+              <IconButton
+                size="small"
+                aria-label="Imprimir comanda"
+                title="Imprimir comanda"
+                disabled={isPrinting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePrint();
+                }}
+                sx={{
+                  width: 32,
+                  height: 32,
+                  color: '#475569',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  backgroundColor: '#fff',
+                  '&:hover': { backgroundColor: '#f8fafc', color: '#4d0012' },
+                }}
+              >
+                <PrintIcon sx={{ fontSize: 17 }} />
+              </IconButton>
+            )}
             <Hora
               title="Hora del pedido"
               style={{
@@ -3117,8 +3186,7 @@ const CardOrders = React.memo(({
               {hora}
             </Hora>
 
-            {!isBarista && !isOrderSent && (
-              <ContentButtonsTitle>
+            <ContentButtonsTitle>
                 <IconButton
                   size="small"
                   aria-label="Más acciones del pedido"
@@ -3164,17 +3232,19 @@ const CardOrders = React.memo(({
                     <PrintIcon sx={{ fontSize: 17 }} />
                     Imprimir comanda
                   </MenuItem>
-                  <MenuItem
-                    onClick={() => {
-                      setActionsMenuAnchor(null);
-                      setEditPayOpen(true);
-                    }}
-                    sx={{ gap: 1, fontSize: '0.84rem' }}
-                  >
-                    <MdEdit size={17} />
-                    Editar pago
-                  </MenuItem>
-                  {isAppOrTestOrder && (
+                  {!isBarista && !isOrderSent && (
+                    <MenuItem
+                      onClick={() => {
+                        setActionsMenuAnchor(null);
+                        setEditPayOpen(true);
+                      }}
+                      sx={{ gap: 1, fontSize: '0.84rem' }}
+                    >
+                      <MdEdit size={17} />
+                      Editar pago
+                    </MenuItem>
+                  )}
+                  {!isBarista && !isOrderSent && isAppOrTestOrder && (
                     <MenuItem
                       disabled={!String(phone || '').replace(/\D/g, '')}
                       onClick={async () => {
@@ -3187,19 +3257,20 @@ const CardOrders = React.memo(({
                       {whatsAppCopied ? 'WhatsApp copiado' : phone ? 'Copiar WhatsApp' : 'Sin WhatsApp registrado'}
                     </MenuItem>
                   )}
-                  <MenuItem
-                    onClick={() => {
-                      setActionsMenuAnchor(null);
-                      setConfirmOpen(true);
-                    }}
-                    sx={{ gap: 1, fontSize: '0.84rem', color: '#dc2626' }}
-                  >
-                    <FaXmark size={17} />
-                    Borrar pedido
-                  </MenuItem>
+                  {!isBarista && !isOrderSent && (
+                    <MenuItem
+                      onClick={() => {
+                        setActionsMenuAnchor(null);
+                        setConfirmOpen(true);
+                      }}
+                      sx={{ gap: 1, fontSize: '0.84rem', color: '#dc2626' }}
+                    >
+                      <FaXmark size={17} />
+                      Borrar pedido
+                    </MenuItem>
+                  )}
                 </Menu>
-              </ContentButtonsTitle>
-            )}
+            </ContentButtonsTitle>
           </div>
         </div>
 
@@ -3607,6 +3678,128 @@ const CardOrders = React.memo(({
           </DialogActions>
         </Dialog>
         <Dialog
+          open={pendingConfirmationOpen}
+          onClose={() => setPendingConfirmationOpen(false)}
+          PaperProps={{
+            sx: {
+              width: 'min(330px, calc(100vw - 28px))',
+              m: 1.5,
+              borderRadius: '16px',
+              overflow: 'hidden',
+              fontFamily: 'Inter, sans-serif',
+            },
+          }}
+        >
+          <DialogTitle sx={{ pb: 0.75, fontFamily: "'Poppins', 'Inter', sans-serif", fontSize: '1rem', fontWeight: 850 }}>
+            Volver a pendiente
+          </DialogTitle>
+          <DialogContent sx={{ pt: '4px !important', pb: 1.5, color: '#475569', fontSize: '0.86rem', lineHeight: 1.45 }}>
+            El pedido volverá a estar pendiente y se quitará la marca de enviado.
+          </DialogContent>
+          <DialogActions sx={{ px: 2.5, pb: 2, pt: 0.5, gap: 0.75 }}>
+            <Button
+              onClick={() => setPendingConfirmationOpen(false)}
+              variant="outlined"
+              sx={{ borderRadius: 9, textTransform: 'none', fontFamily: "'Poppins', 'Inter', sans-serif", fontSize: '0.75rem', fontWeight: 700, color: '#475569', borderColor: '#cbd5e1' }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="contained"
+              onClick={async () => {
+                setPendingConfirmationOpen(false);
+                localStorage.removeItem(`order-copied-${id}`);
+                setCopiado(false);
+                try {
+                  if (!isTest) {
+                    await pb.collection(getOrdersCollectionName()).update(id, {
+                      copied: false,
+                      enviado: null,
+                      deliveryId: '',
+                    });
+                  }
+                  dispatch(upsertOrder({ id, copied: false, enviado: null, deliveryId: '' }));
+                  window.dispatchEvent(
+                    new CustomEvent('order-copied-changed', { detail: { id, copied: false } })
+                  );
+                } catch (error) {
+                  console.error('No se pudo volver el pedido a pendiente:', error);
+                  setPrintError('No se pudo volver el pedido a pendiente. Intentá nuevamente.');
+                }
+              }}
+              sx={{ borderRadius: 9, textTransform: 'none', fontFamily: "'Poppins', 'Inter', sans-serif", fontSize: '0.75rem', fontWeight: 800, background: '#b45309', '&:hover': { background: '#92400e' } }}
+            >
+              Marcar pendiente
+            </Button>
+          </DialogActions>
+        </Dialog>
+        <Dialog
+          open={deliverySendChoiceOpen}
+          onClose={() => setDeliverySendChoiceOpen(false)}
+          PaperProps={{
+            sx: {
+              width: 'min(360px, calc(100vw - 28px))',
+              m: 1.5,
+              borderRadius: '16px',
+              overflow: 'hidden',
+              fontFamily: 'Inter, sans-serif',
+            },
+          }}
+        >
+          <DialogTitle sx={{ pb: 1, fontWeight: 850 }}>
+            Enviar pedido #{numeracion || id}
+          </DialogTitle>
+          <DialogContent sx={{ pt: 0.5, pb: 1.5 }}>
+            <div style={{ color: '#475569', fontSize: '0.84rem', lineHeight: 1.45 }}>
+              ¿Qué querés hacer con este pedido de delivery?
+            </div>
+          </DialogContent>
+          <DialogActions sx={{ px: 2.5, pb: 2.25, pt: 0.5, gap: 0.9, flexDirection: 'column', alignItems: 'stretch' }}>
+            <Button
+              onClick={handleCopyDeliveryOnly}
+              variant="outlined"
+              sx={{
+                borderRadius: 10,
+                textTransform: 'none',
+                whiteSpace: 'nowrap',
+                fontFamily: "'Poppins', 'Inter', sans-serif",
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                letterSpacing: '-0.01em',
+                color: '#475569',
+                borderColor: '#cbd5e1',
+                px: 1.25,
+                width: '100%',
+                minHeight: 38,
+              }}
+            >
+              Solo copiar
+            </Button>
+            <Button
+              onClick={handleSendWithoutDelivery}
+              disabled={sentAnimationStage !== null || savingDeliveryAssignment}
+              variant="contained"
+              sx={{
+                borderRadius: 10,
+                textTransform: 'none',
+                whiteSpace: 'nowrap',
+                fontFamily: "'Poppins', 'Inter', sans-serif",
+                fontSize: '0.82rem',
+                fontWeight: 850,
+                letterSpacing: '-0.01em',
+                px: 1.35,
+                width: '100%',
+                minHeight: 48,
+                background: '#4d0012',
+                boxShadow: '0 7px 16px rgba(77, 0, 18, .25)',
+                '&:hover': { background: '#3e000e', boxShadow: '0 9px 20px rgba(77, 0, 18, .32)' },
+              }}
+            >
+              Marcar enviado
+            </Button>
+          </DialogActions>
+        </Dialog>
+        <Dialog
           open={deliveryCopyOpen}
           onClose={() => setDeliveryCopyOpen(false)}
           PaperProps={{
@@ -3630,7 +3823,25 @@ const CardOrders = React.memo(({
             <span style={{ width: 34, height: 34, borderRadius: 11, display: 'grid', placeItems: 'center', background: '#eef2ff', color: '#4338ca' }}>
               <Bike size={18} strokeWidth={2.5} />
             </span>
-            {isAppOrder ? 'Enviar pedido' : 'Asignar repartidor'}
+            <span style={{ flex: 1 }}>{isAppOrder ? 'Enviar pedido' : 'Asignar repartidor'}</span>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleSendWithoutDelivery}
+              disabled={sentAnimationStage !== null || savingDeliveryAssignment}
+              sx={{
+                borderRadius: 8,
+                textTransform: 'none',
+                fontFamily: 'Poppins, Inter, sans-serif',
+                fontSize: '0.67rem',
+                fontWeight: 800,
+                color: '#475569',
+                borderColor: '#cbd5e1',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Enviar sin repartidor
+            </Button>
           </DialogTitle>
           <div
             style={{
@@ -3645,7 +3856,7 @@ const CardOrders = React.memo(({
             }}
           >
             {direccion === 'Retiro' ? <BiHomeAlt2 size={16} color="#64748b" /> : <MapPin size={16} color="#64748b" />}
-            <span style={{ fontWeight: 600, fontSize: '0.78rem', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{direccion}</span>
+            <span style={{ minWidth: 0, flex: 1, fontWeight: 600, fontSize: '0.78rem', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{direccion}</span>
           </div>
           <DialogContent
             sx={{
@@ -3756,6 +3967,7 @@ const CardOrders = React.memo(({
                     await pb.collection(getOrdersCollectionName()).update(id, {
                       copied: true,
                       deliveryId: selectedDelivery.id,
+                      ...baristaDoneOnSend,
                       ...(!isAppOrder ? { enviado: sentAt } : {}),
                     });
                   } catch (err) {
@@ -3778,6 +3990,7 @@ const CardOrders = React.memo(({
                       id,
                       copied: true,
                       deliveryId: selectedDelivery.id,
+                      ...baristaDoneOnSend,
                       ...(!isAppOrder ? { enviado: sentAt } : {}),
                     })
                   );
@@ -3924,6 +4137,7 @@ const CardOrders = React.memo(({
                   fontSize: '0.88rem',
                   textAlign: 'left',
                   alignSelf: 'flex-start',
+                maxWidth: '100%',
                 }}
               >
                 {isRetiro
@@ -3936,30 +4150,6 @@ const CardOrders = React.memo(({
           </div>
         </div>
       </DirCard>
-      {isLocalDeliveryOrder && !isCopied && (
-        <button
-          type="button"
-          onClick={clickBtnCopy}
-          style={{
-            width: '100%',
-            marginTop: 8,
-            marginBottom: 10,
-            minHeight: 40,
-            border: '1px solid #16a34a',
-            borderRadius: 10,
-            background: '#16a34a',
-            color: '#fff',
-            font: "700 0.86rem 'Inter', sans-serif",
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 7,
-          }}
-        >
-          <Bike size={16} strokeWidth={2.6} /> Enviar pedido
-        </button>
-      )}
       <div
         style={{
           marginBottom: 14,
@@ -4047,9 +4237,8 @@ const CardOrders = React.memo(({
                       lowerCategory.includes('envio');
                     const isSmoothie =
                       lowerName.includes('smoothie') || lowerCategory.includes('smoothie');
-                    const sizeLabel = isSmoothie
-                      ? '12oz'
-                      : getCleanSizeLabel(it.size || it.medida || '');
+                    const sizeLabel =
+                      getCleanSizeLabel(it.size || it.medida || '') || (isSmoothie ? '12oz' : '');
                     const sizeBadgeInfo = sizeLabel ? getSizeBadgeInfo(sizeLabel) : null;
                     const isItemBaristaDone = Boolean(
                       baristaDone && (it._isBarista ?? isBaristaItem(it))
@@ -4712,7 +4901,43 @@ const CardOrders = React.memo(({
 
       {/* Botón táctil principal de estado estilo PedidosYa / Rappi (Idea 1) */}
       {scheduledStart && <div style={{ padding: '8px 12px', borderRadius: 9, background: '#eef2ff', color: '#4338ca', fontSize: 13, fontWeight: 700 }}>Programado · {scheduleLabel({ scheduledStart, scheduledEnd })}</div>}
-      {isAppOrder && renderProgressControl(false)}
+      {isAppOrder && (
+        <div
+          style={{
+            marginTop: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: 2,
+          }}
+        >
+          {renderProgressControl(true)}
+          {renderProgressControl(false)}
+        </div>
+      )}
+      {isLocalDeliveryOrder && !isCopied && (
+        <button
+          type="button"
+          onClick={clickBtnCopy}
+          style={{
+            width: '100%',
+            marginTop: 10,
+            minHeight: 40,
+            border: '1px solid #16a34a',
+            borderRadius: 10,
+            background: '#16a34a',
+            color: '#fff',
+            font: "700 0.86rem 'Inter', sans-serif",
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7,
+          }}
+        >
+          <Bike size={16} strokeWidth={2.6} /> Enviar pedido
+        </button>
+      )}
 
       <OrderItemsEditorModal
         open={editItemsOpen && !isOrderSent}

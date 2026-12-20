@@ -1,6 +1,47 @@
 // src/components/Orders/baristaRecipesData.js
 // Fichero maestro de recetas técnicas, ingredientes exactos y pasos de preparación para Baristas
 
+// El texto legible se conserva en recipe8oz/recipe12oz/recipe16oz y al final
+// agregamos esta carga estructurada. Esto permite sincronizar ingredientes,
+// pasos, vaso y regla de dosificaciÃ³n sin requerir una colecciÃ³n nueva.
+const SHARED_RECIPE_MARKER = '__PIXEL_BARISTA_RECIPE_V1__:';
+
+function getSharedBaristaRecipe(recipeText) {
+  if (!recipeText || typeof recipeText !== 'string') return null;
+  const markerAt = recipeText.lastIndexOf(SHARED_RECIPE_MARKER);
+  if (markerAt < 0) return null;
+
+  try {
+    const encoded = recipeText.slice(markerAt + SHARED_RECIPE_MARKER.length).trim();
+    const recipe = JSON.parse(decodeURIComponent(encoded));
+    if (!recipe || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.steps)) return null;
+    return {
+      glass: typeof recipe.glass === 'string' ? recipe.glass : '',
+      ingredients: recipe.ingredients,
+      steps: recipe.steps,
+      pumpRule: typeof recipe.pumpRule === 'string' ? recipe.pumpRule : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatSharedBaristaRecipe(recipe) {
+  const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
+  const readableLines = ingredients
+    .map((ingredient) => `${ingredient.amount || ''} ${ingredient.name || ''}`.trim())
+    .filter(Boolean);
+  const payload = encodeURIComponent(
+    JSON.stringify({
+      glass: recipe.glass || '',
+      ingredients,
+      steps: Array.isArray(recipe.steps) ? recipe.steps : [],
+      pumpRule: recipe.pumpRule || '',
+    })
+  );
+  return [...readableLines, `${SHARED_RECIPE_MARKER}${payload}`].join('\n');
+}
+
 export const MASTER_RECIPES = {
   // ==========================================
   // FRAPPÉS & BEBIDAS FROZEN
@@ -264,7 +305,7 @@ export const MASTER_RECIPES = {
   milkshake: {
     name: 'Milkshake',
     category: 'frio',
-    isFrappe: true,
+    isFrappe: false,
     isCold: true,
     glass: 'Vaso Domo con tapa domo',
     sizes: {
@@ -309,21 +350,32 @@ export const MASTER_RECIPES = {
     isFrappe: true,
     isCold: true,
     glass: 'Vaso Domo 12oz',
-    pumpRule: '5 pumps aprox para 100gr (~20g por disparo)',
     sizes: {
       '12oz': {
         glass: 'Vaso Domo 12oz',
         ingredients: [
-          { name: 'Pulpa de fruta concentrada', amount: '95g (~5 pumps)', icon: 'fruit' },
+          { name: 'Pulpa de fruta concentrada', amount: '95g', icon: 'fruit' },
           { name: 'Hielo en rolito', amount: '150g', icon: 'ice' },
           { name: 'Agua purificada fría', amount: '125ml', icon: 'water' },
         ],
         steps: [
-          'En el vaso licuador colocar 150g de hielo, 95g (~5 pumps aprox) de pulpa de fruta concentrada y 125ml de agua purificada fría.',
+          'En el vaso licuador colocar 150g de hielo, 95g de pulpa de fruta concentrada y 125ml de agua purificada fría.',
           'Licuar a velocidad máxima por 25-30 segundos hasta consistencia smoothie brillante y homogénea.',
           'Servir de inmediato en vaso domo 12oz frío con tapa domo y sorbete grueso.',
         ],
-        tip: 'Dosificación de pulpa: 5 pumps aprox equivalen a 100g de pulpa (1 pump ≈ 20g).',
+      },
+      '16oz': {
+        glass: 'Vaso Domo 16oz',
+        ingredients: [
+          { name: 'Pulpa de fruta concentrada', amount: '120g', icon: 'fruit' },
+          { name: 'Hielo en rolito', amount: '200g', icon: 'ice' },
+          { name: 'Agua purificada fria', amount: '165ml', icon: 'water' },
+        ],
+        steps: [
+          'En el vaso licuador colocar 200g de hielo, 120g de pulpa de fruta concentrada y 165ml de agua purificada fria.',
+          'Licuar a velocidad maxima por 25-30 segundos hasta consistencia smoothie brillante y homogenea.',
+          'Servir de inmediato en vaso domo 16oz frio con tapa domo y sorbete grueso.',
+        ],
       },
     },
   },
@@ -1509,13 +1561,15 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     normName.includes('cortado') ||
     normName.includes('espresso');
 
+  // Milkshake es una bebida fría independiente: no debe heredar la categoría Frappé.
+  const isMilkshake = normName.includes('milkshake');
+
   // 3. Determinar si es intrínsecamente un Frappé
   const hasFrappeKeyword =
     normName.includes('frappe') ||
     normName.includes('frapp') ||
     normName.includes('oreo') ||
-    normName.includes('smoothie') ||
-    normName.includes('milkshake');
+    normName.includes('smoothie');
 
   const isItemCatFrappe =
     item?.category === 'frappe' ||
@@ -1532,9 +1586,9 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     isFrappe = true;
   }
 
-  const isCold = Boolean(isColdExplicit || (isFrappe && !isHotExplicit));
+  const isCold = Boolean(isColdExplicit || isMilkshake || (isFrappe && !isHotExplicit));
 
-  let masterKey = null;
+  let masterKey = isMilkshake ? 'milkshake' : null;
 
   if (isFrappe) {
     if (normName.includes('oreo')) masterKey = 'frappe oreo';
@@ -1542,7 +1596,6 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     else if (normName.includes('dulce de leche') || normName.includes('ddl')) masterKey = 'frappe dulce de leche';
     else if (normName.includes('mocca blanco') || normName.includes('chocolate blanco')) masterKey = 'frappe mocca blanco';
     else if (normName.includes('mocca')) masterKey = 'frappe mocca';
-    else if (normName.includes('milkshake')) masterKey = 'milkshake';
     else if (normName.includes('smoothie')) masterKey = 'smoothie';
   }
 
@@ -1561,14 +1614,22 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
 
   let master = masterKey ? MASTER_RECIPES[masterKey] : null;
 
-  // Para smoothie, la medida es fija de 12oz de momento
+  // Smoothie admite 12oz y 16oz. Si no llega una medida valida, usamos 12oz.
   if (masterKey === 'smoothie') {
-    activeSize = '12oz';
-    sizeLabel = '12oz';
+    activeSize = activeSize === '16oz' ? '16oz' : '12oz';
+    sizeLabel = activeSize;
   }
 
   let ingredients = [];
   let steps = [];
+  let pumpRule = master?.pumpRule || '';
+  const dbRecipeField =
+    activeSize === '8oz'
+      ? dbProd?.recipe8oz
+      : activeSize === '16oz'
+        ? dbProd?.recipe16oz
+        : dbProd?.recipe12oz;
+  const sharedSizeData = getSharedBaristaRecipe(dbRecipeField);
   let glass = isFrappe ? 'Vaso Domo con tapa' : 'Vaso según tamaño';
 
   // 1. Revisar si hay recetas personalizadas guardadas en dev / localStorage (SOLO para la medida exacta activa)
@@ -1592,12 +1653,20 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     }
   }
 
-  if (customSizeData) {
+  // PocketBase es la fuente compartida entre terminales. El cachÃ© local queda
+  // como respaldo para ediciones hechas sin conexiÃ³n.
+  if (sharedSizeData) {
+    ingredients = sharedSizeData.ingredients.map((i) => ({ ...i }));
+    steps = [...sharedSizeData.steps];
+    if (sharedSizeData.glass) glass = sharedSizeData.glass;
+    if (sharedSizeData.pumpRule) pumpRule = sharedSizeData.pumpRule;
+  } else if (customSizeData) {
     ingredients = customSizeData.ingredients
       ? customSizeData.ingredients.map((i) => ({ ...i }))
       : [];
     steps = customSizeData.steps ? [...customSizeData.steps] : [];
     if (customSizeData.glass) glass = customSizeData.glass;
+    if (customSizeData.pumpRule) pumpRule = customSizeData.pumpRule;
   } else if (master) {
     let sizeData = null;
 
@@ -1621,20 +1690,24 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     }
   }
 
-  const dbRecipeField = activeSize === '8oz' ? dbProd?.recipe8oz : activeSize === '16oz' ? dbProd?.recipe16oz : dbProd?.recipe12oz;
-
   if (ingredients.length === 0 && dbRecipeField) {
     ingredients = parseDbRecipeLines(dbRecipeField);
   }
 
-  // Asegurar formato con pumps en todos los syrups y pulpas
+  // Smoothie conserva literalmente las cantidades editadas de pulpa.
+  const isSmoothie = masterKey === 'smoothie' || normName.includes('smoothie');
+
+  // Los pumps se formatean para jarabes, pero no se agregan a la pulpa de smoothie.
   ingredients = ingredients.map((ing) => ({
     ...ing,
-    amount: formatFruitWithPumps(formatSyrupWithPumps(ing.amount, ing.name), ing.name),
+    amount: isSmoothie
+      ? (ing.name || '').toLowerCase().includes('pulpa')
+        ? String(ing.amount || '').replace(/\s*\([^)]*pumps?[^)]*\)/gi, '').trim()
+        : formatSyrupWithPumps(ing.amount, ing.name)
+      : formatFruitWithPumps(formatSyrupWithPumps(ing.amount, ing.name), ing.name),
   }));
 
   // Personalización específica para Smoothie
-  const isSmoothie = masterKey === 'smoothie' || normName.includes('smoothie');
   const smoothieFlavor = isSmoothie ? getSmoothieFlavor(item) : '';
 
   if (isSmoothie) {
@@ -1644,7 +1717,6 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
           return {
             ...ing,
             name: `Pulpa de ${smoothieFlavor}`,
-            amount: '95g (~5 pumps)',
           };
         }
         return ing;
@@ -1859,11 +1931,13 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
   // Tamaños disponibles para la bebida (oculta medidas no disponibles/usadas)
   let availableSizes = [];
   if (isSmoothie) {
-    availableSizes = ['12oz'];
+    availableSizes = ['12oz', '16oz'];
   } else if (masterKey === 'espresso') {
     availableSizes = ['8oz'];
   } else if (masterKey === 'flat white') {
     availableSizes = ['8oz', '12oz'];
+  } else if (masterKey === 'mocca' || masterKey === 'mocca blanco') {
+    availableSizes = ['8oz', '12oz', '16oz'];
   } else if (isFrappe) {
     availableSizes = ['12oz', '16oz'];
   } else if (dbProd) {
@@ -1889,6 +1963,12 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
   let finalProductName = rawName;
   if (isSmoothie && smoothieFlavor && !rawName.toLowerCase().includes(smoothieFlavor.toLowerCase())) {
     finalProductName = `Smoothie ${smoothieFlavor}`;
+  } else if (isCold && master?.coldOverride && !isFrappe && !isMilkshake) {
+    const baseIcedName = String(rawName || '')
+      .replace(/^iced\s+/i, '')
+      .replace(/\s*\(fr[ií]o\)\s*$/i, '')
+      .trim();
+    finalProductName = `Iced ${baseIcedName}`;
   } else {
     finalProductName = getFormattedDrinkName({
       name: rawName,
@@ -1901,14 +1981,14 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     productName: finalProductName,
     masterKey,
     activeSize,
-    sizeLabel: isSmoothie ? '12oz' : getCleanSizeLabel(item.size || item.medida) || sizeLabel,
+    sizeLabel: isSmoothie ? activeSize : getCleanSizeLabel(item.size || item.medida) || sizeLabel,
     availableSizes,
     isFrappe,
     isCold,
     isSmoothie,
     isSinCafe,
     flavor: smoothieFlavor,
-    pumpRule: isSmoothie ? '5 pumps aprox para 100gr (~20g por disparo)' : undefined,
+    pumpRule: isSmoothie ? undefined : pumpRule || undefined,
     typeLabel: isSmoothie
       ? '🍓 Smoothie Frozen'
       : isFrappe
@@ -1932,7 +2012,7 @@ export function getBaristaRecipe(item, cafeteriaProducts = []) {
     note: item.note || '',
     observaciones: item.observaciones || '',
     listdetalle: item.listdetalle || '',
-    isCustom: Boolean(customSizeData),
+    isCustom: Boolean(customSizeData || sharedSizeData),
     dbProdId: dbProd?.id || null,
   };
 }
@@ -1993,15 +2073,12 @@ export function saveCustomBaristaRecipe({
       import('../../lib/pb')
         .then(({ pb }) => {
           if (!pb) return;
-          const recipeLines = (recipePayload.ingredients || [])
-            .map((i) => `${i.amount || ''} ${i.name || ''}`.trim())
-            .filter(Boolean)
-            .join('\n');
+          const serializedRecipe = formatSharedBaristaRecipe(recipePayload);
 
           const updateObj = {};
-          if (size === '8oz') updateObj.recipe8oz = recipeLines;
-          else if (size === '16oz') updateObj.recipe16oz = recipeLines;
-          else updateObj.recipe12oz = recipeLines;
+          if (size === '8oz') updateObj.recipe8oz = serializedRecipe;
+          else if (size === '16oz') updateObj.recipe16oz = serializedRecipe;
+          else updateObj.recipe12oz = serializedRecipe;
 
           if (dbProdId) {
             pb.collection('products_cafeteria').update(dbProdId, updateObj).catch((e) => {

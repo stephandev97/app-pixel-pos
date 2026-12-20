@@ -52,13 +52,15 @@ export default function Home() {
       {createPortal(
         <CartBar $hidden={!hasCart} $bump={bump}>
           {bump && <CartFillFX />}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
             <CartCount $bump={bump}>{cantidad}</CartCount>
-            <TotalBlock $bump={bump}>
-              <span>${total.toLocaleString('es-AR')}</span>
-            </TotalBlock>
+            <div style={{ minWidth: 0 }}>
+              <TotalBlock $bump={bump}>
+                <span>${total.toLocaleString('es-AR')}</span>
+              </TotalBlock>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexShrink: 0 }}>
             <ClearBtn
               onClick={() => {
                 dispatch(clearCart());
@@ -69,7 +71,7 @@ export default function Home() {
               ✕
             </ClearBtn>
             <CheckoutBtn $bump={bump} onClick={() => dispatch(toggleHiddenCart())}>
-              Ir al pedido
+              <span>Ir al pedido</span>
             </CheckoutBtn>
           </div>
         </CartBar>,

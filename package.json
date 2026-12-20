@@ -1,6 +1,6 @@
 {
   "name": "pixel-pos2",
-  "version": "1.0.20",
+  "version": "1.0.26",
   "author": {
     "name": "Pixel Helados",
     "email": "emi@pixelhelados.com"
@@ -68,17 +68,19 @@
     "eject": "react-scripts eject",
     "electron:serve": "concurrently -k \"cross-env BROWSER=none npm run start\" \"npm run electron:start\"",
     "electron:build": "npm run build && electron-builder -w",
-    "electron:start": "wait-on tcp:3000 && electron .",
+    "electron:start": "wait-on tcp:3000 && node scripts/start-electron.js .",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier . --write",
-    "publish": "npm run build && electron-builder -w --publish always && npm run deploy:android",
+    "publish": "npm run publish:win",
+    "publish:all": "npm run publish:win && npm run publish:android",
     "electron:build:win": "npm run build && electron-builder -w",
     "electron:build:linux": "npm run build && electron-builder -l",
     "electron:build:all": "npm run build && electron-builder -wl",
     "publish:win": "npm run build && electron-builder -w --publish always",
     "publish:linux": "npm run build && electron-builder -l --publish always",
-    "deploy:android": "node scripts/deploy-android.js",
+    "publish:android": "node scripts/deploy-android.js",
+    "deploy:android": "npm run publish:android",
     "icons:generate": "node scripts/generate-icons.js"
   },
   "lint-staged": {
@@ -157,7 +159,7 @@
     "concurrently": "^8.2.2",
     "cross-env": "^7.0.3",
     "dotenv": "^17.3.1",
-    "electron": "^30.0.2",
+    "electron": "^30.5.1",
     "electron-builder": "^24.13.3",
     "electron-rebuild": "^3.2.9",
     "eslint": "^8.57.1",
@@ -170,6 +172,7 @@
     "form-data": "^4.0.5",
     "globals": "^16.4.0",
     "prettier": "3.6.2",
+    "typescript": "^4.9.5",
     "wait-on": "^7.2.0"
   }
 }

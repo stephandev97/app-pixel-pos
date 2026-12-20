@@ -22,6 +22,9 @@ import { TabContainer } from '../TabPago/TabPagoStyles';
 const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
   const dispatch = useDispatch();
   const isRetiro = useSelector((state) => state.actions.toggleAddress);
+  const addressAutocompleteEnabled = useSelector(
+    (state) => state.actions?.addressAutocompleteEnabled === true
+  );
   const deliveryInfo = useSelector((state) => state.cart?.deliveryInfo);
   const [deliveryConfig, setDeliveryConfig] = useState(null);
   const [configLoading, setConfigLoading] = useState(true);
@@ -30,7 +33,7 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
   const [searchFinished, setSearchFinished] = useState(false);
   const [addressMessage, setAddressMessage] = useState('');
   const [deliveryEntryMode, setDeliveryEntryMode] = useState(
-    deliveryInfo?.deliveryEntryMode === 'manual' ? 'manual' : 'automatic'
+    addressAutocompleteEnabled ? 'automatic' : 'manual'
   );
   const selectedAddressRef = useRef('');
 
@@ -206,6 +209,7 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
 
   const changeDeliveryEntryMode = useCallback((mode) => {
     if (mode !== 'automatic' && mode !== 'manual') return;
+    if (mode === 'automatic' && !addressAutocompleteEnabled) return;
     setDeliveryEntryMode(mode);
     setSuggestions([]);
     setSearchFinished(false);
@@ -237,7 +241,20 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
       deliveryZoneName: null,
       coordinates: null,
     }));
-  }, [applyShipping, deliveryOptions, dispatch, setValue, watch]);
+  }, [addressAutocompleteEnabled, applyShipping, deliveryOptions, dispatch, setValue, watch]);
+
+  // La preferencia de Config define el modo del ingreso de dirección para este POS.
+  useEffect(() => {
+    const preferredMode = !addressAutocompleteEnabled
+      ? 'manual'
+      : deliveryConfig?.zones?.length
+        ? 'automatic'
+        : null;
+    if (!preferredMode) return;
+    if (deliveryEntryMode !== preferredMode) {
+      changeDeliveryEntryMode(preferredMode);
+    }
+  }, [addressAutocompleteEnabled, changeDeliveryEntryMode, deliveryConfig, deliveryEntryMode]);
 
   const changeDelivery = () => {
     dispatch(toggleAddress(false));
@@ -301,7 +318,7 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
   // 👇 Pre-cargar valores guardados en deliveryInfo si está en Delivery
   useEffect(() => {
     if (currentMode === 'delivery' && deliveryInfo) {
-      setDeliveryEntryMode(deliveryInfo.deliveryEntryMode === 'manual' ? 'manual' : 'automatic');
+      setDeliveryEntryMode(addressAutocompleteEnabled ? 'automatic' : 'manual');
       if (
         deliveryInfo.direccion &&
         deliveryInfo.direccion !== 'Retiro' &&
@@ -316,7 +333,7 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
         setValue('envioOpcion', String(deliveryInfo.envioOpcion), { shouldValidate: true });
       }
     }
-  }, [currentMode, deliveryInfo, setValue]);
+  }, [addressAutocompleteEnabled, currentMode, deliveryInfo, setValue]);
 
   // 👇 Default si ya estoy en Delivery, no hay selección y llegan las opciones
   useEffect(() => {
@@ -534,16 +551,15 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
                   ? 'Escribí la dirección...'
                   : 'Ingresá la dirección manualmente...'
               }
-              style={{ paddingLeft: '52px', paddingRight: '98px' }}
+              style={{ paddingLeft: '52px', paddingRight: addressAutocompleteEnabled ? '98px' : '52px' }}
             />
+            {false && addressAutocompleteEnabled && (
             <button
               type="button"
               aria-label={deliveryEntryMode === 'automatic' ? 'Desactivar cálculo automático' : 'Activar cálculo automático'}
               aria-pressed={deliveryEntryMode === 'automatic'}
               title={deliveryEntryMode === 'automatic' ? 'Cálculo automático activo' : 'Activar cálculo automático'}
-              onClick={() => changeDeliveryEntryMode(
-                deliveryEntryMode === 'automatic' ? 'manual' : 'automatic'
-              )}
+              disabled
               style={{
                 position: 'absolute',
                 top: '50%',
@@ -567,6 +583,7 @@ const TabDireccion = ({ register, setValue, watch, deliveryOptions }) => {
             >
               AUTO
             </button>
+            )}
             <ButtonPaste onClick={clickPaste}>
               <FaRegPaste />
             </ButtonPaste>

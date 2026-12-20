@@ -24,8 +24,7 @@ const APK_PATH = path.join(BUILD_DIR, APK_NAME);
 async function uploadToGitHubRelease(version, apkPath) {
     const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
     if (!token) {
-        console.log('⚠️ GH_TOKEN no encontrado, omitiendo subida a GitHub Releases.');
-        return null;
+        throw new Error('GH_TOKEN o GITHUB_TOKEN es obligatorio para publicar el APK en GitHub Releases.');
     }
 
     const owner = 'stephandev97';
@@ -46,7 +45,7 @@ async function uploadToGitHubRelease(version, apkPath) {
 
     if (releaseRes.ok) {
         release = await releaseRes.json();
-    } else {
+    } else if (releaseRes.status === 404) {
         console.log(`Creando nueva release ${tag} en GitHub...`);
         const createRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases`, {
             method: 'POST',
@@ -68,6 +67,9 @@ async function uploadToGitHubRelease(version, apkPath) {
             throw new Error(`Error creando release en GitHub: ${err}`);
         }
         release = await createRes.json();
+    } else {
+        const err = await releaseRes.text();
+        throw new Error(`Error consultando GitHub Release ${tag}: ${err}`);
     }
 
     // 2. Si ya existe un asset con ese nombre, eliminarlo primero
@@ -143,37 +145,19 @@ async function main() {
         const pb = new PocketBase(PB_URL);
         pb.autoCancellation(false);
 
-        let finalUrl = githubDownloadUrl;
+        const finalUrl = githubDownloadUrl;
 
-        // Si no subió a GitHub, intentar subir como Blob a PocketBase
-        if (!finalUrl) {
-            const formData = new FormData();
-            formData.append('version', version);
-            formData.append('notes', `Actualización automática v${version}`);
-            const apkBuffer = fs.readFileSync(APK_PATH);
-            const blob = new Blob([apkBuffer], { type: 'application/vnd.android.package-archive' });
-            formData.append('apk', blob, `pixel-pos-v${version}.apk`);
-            const record = await pb.collection('versions').create(formData);
-            finalUrl = pb.files.getUrl(record, record.apk) || record.url;
-        } else {
-            // Buscar si ya existe la versión en PocketBase
-            try {
-                const existing = await pb.collection('versions').getFirstListItem(`version="${version}"`);
-                if (existing) {
-                    await pb.collection('versions').update(existing.id, {
-                        url: finalUrl,
-                        notes: `Actualización automática v${version}`
-                    });
-                    console.log(`✅ Registro PocketBase v${version} actualizado.`);
-                } else {
-                    await pb.collection('versions').create({
-                        version: version,
-                        notes: `Actualización automática v${version}`,
-                        url: finalUrl
-                    });
-                    console.log(`✅ Registro PocketBase v${version} creado.`);
-                }
-            } catch (pbErr) {
+        // PocketBase conserva sólo el metadato de actualización. El binario
+        // siempre se sirve desde GitHub Releases, nunca desde /api/files.
+        try {
+            const existing = await pb.collection('versions').getFirstListItem(`version="${version}"`);
+            if (existing) {
+                await pb.collection('versions').update(existing.id, {
+                    url: finalUrl,
+                    notes: `Actualización automática v${version}`
+                });
+                console.log(`✅ Registro PocketBase v${version} actualizado.`);
+            } else {
                 await pb.collection('versions').create({
                     version: version,
                     notes: `Actualización automática v${version}`,
@@ -181,6 +165,8 @@ async function main() {
                 });
                 console.log(`✅ Registro PocketBase v${version} creado.`);
             }
+        } catch (pbErr) {
+            throw new Error(`No se pudo registrar la URL de GitHub en PocketBase: ${pbErr.message}`);
         }
 
         console.log(`\n🎉 ¡Despliegue de Android completado con éxito!`);

@@ -307,7 +307,20 @@ const ContainerFinish = ({ cartItems, price }) => {
       return;
     }
 
-    const { mode, address } = detectFulfillment(dir);
+    // El tipo elegido en la UI es la fuente de verdad. No hay que volver a
+    // inferir Delivery desde el texto de la calle: una dirección puede incluir
+    // palabras como "local", "mesa" o "comer".
+    const selectedDeliveryType = deliveryInfo?.deliveryType;
+    const detectedFulfillment = detectFulfillment(dir);
+    const mode =
+      selectedDeliveryType === 'delivery'
+        ? 'delivery'
+        : selectedDeliveryType === 'local'
+          ? 'local'
+          : selectedDeliveryType === 'retiro'
+            ? 'retiro'
+            : detectedFulfillment.mode;
+    const address = mode === 'delivery' ? dir.trim() : null;
 
     const now = new Date();
     const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

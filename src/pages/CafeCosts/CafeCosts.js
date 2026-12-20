@@ -419,6 +419,50 @@ export function isSmoothieItem(recipe, category = '', name = '') {
 
 const CONFIG_STORAGE_KEY = 'cafe_costs_base_config_v1';
 const RECIPES_STORAGE_KEY = 'cafe_costs_recipes_v1';
+const PROFIT_TRACKER_STORAGE_KEY = 'cafe_costs_profit_tracker_v1';
+
+const normalizeProfitText = (value) => String(value || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .trim();
+
+function getProfitPeriodRange(period, selectedDate = '') {
+  const now = selectedDate ? new Date(`${selectedDate}T12:00:00`) : new Date();
+  const toKey = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+  if (period === 'day') return { startKey: toKey(now), endKey: toKey(now) };
+
+  if (period === 'week') {
+    const start = new Date(now);
+    const weekday = (now.getDay() + 6) % 7; // lunes = 0
+    start.setDate(now.getDate() - weekday);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    return { startKey: toKey(start), endKey: toKey(end) };
+  }
+
+  const start = new Date(now.getFullYear(), now.getMonth(), 1, 12);
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 12);
+  return { startKey: toKey(start), endKey: toKey(end) };
+}
+
+function getStoredProfitTracker() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PROFIT_TRACKER_STORAGE_KEY) || '{}');
+    return {
+      quantities: parsed?.quantities && typeof parsed.quantities === 'object' ? parsed.quantities : {},
+      iceCreamCosts: parsed?.iceCreamCosts && typeof parsed.iceCreamCosts === 'object' ? parsed.iceCreamCosts : {},
+      history: Array.isArray(parsed?.history) ? parsed.history.slice(0, 20) : [],
+    };
+  } catch (_) {
+    return { quantities: {}, iceCreamCosts: {}, history: [] };
+  }
+}
 
 export function normalizeConfig(raw = {}) {
   const parsed = raw || {};
@@ -2749,7 +2793,7 @@ export function parsePocketBaseRecipe(
   const cleanLines = cleanRecipeText
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter((line) => line && !line.startsWith('__PIXEL_BARISTA_RECIPE_V1__:'));
 
   cleanLines.forEach((line) => {
     const l = line.toLowerCase();
@@ -3723,7 +3767,7 @@ export function formatRecipeForPb(r, config) {
 
 export default function CafeCosts() {
   const [showAddDrinkModal, setShowAddDrinkModal] = useState(false);
-  const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'recipes' | 'inputs' | 'simulator'
+  const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'recipes' | 'inputs' | 'simulator' | 'profits'
   const [menuViewMode, setMenuViewMode] = useState('cards'); // 'cards' | 'table'
   const [config, setConfig] = useState(getStoredConfig);
   const [savedConfig, setSavedConfig] = useState(getStoredConfig);
@@ -3739,9 +3783,61 @@ export default function CafeCosts() {
   }, [config, savedConfig]);
 
   const [customRecipes, setCustomRecipes] = useState(getStoredRecipes);
+  const [profitQuantities, setProfitQuantities] = useState(() => getStoredProfitTracker().quantities);
+  const [iceCreamCosts, setIceCreamCosts] = useState(() => getStoredProfitTracker().iceCreamCosts);
+  const [profitHistory, setProfitHistory] = useState(() => getStoredProfitTracker().history);
+  const [profitSearch, setProfitSearch] = useState('');
+  const [profitCategory, setProfitCategory] = useState('todas');
+  const [profitPeriod, setProfitPeriod] = useState('day');
+  const [profitPeriodDate, setProfitPeriodDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [profitOrders, setProfitOrders] = useState([]);
+  const [profitOrdersLoading, setProfitOrdersLoading] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PROFIT_TRACKER_STORAGE_KEY,
+        JSON.stringify({
+          quantities: profitQuantities,
+          iceCreamCosts,
+          history: profitHistory.slice(0, 20),
+        })
+      );
+    } catch (_) {
+      // El cálculo sigue funcionando aunque el navegador no permita persistirlo.
+    }
+  }, [profitQuantities, iceCreamCosts, profitHistory]);
+
+  useEffect(() => {
+    if (activeTab !== 'profits') return;
+    let cancelled = false;
+    const range = getProfitPeriodRange(profitPeriod, profitPeriodDate);
+    setProfitOrdersLoading(true);
+    pb.collection('orders')
+      .getFullList({
+        filter: `businessDate >= "${range.startKey}" && businessDate <= "${range.endKey}"`,
+        sort: '-created',
+        fields: 'items',
+      })
+      .then((orders) => {
+        if (!cancelled) setProfitOrders(orders);
+      })
+      .catch((err) => {
+        console.warn('Error cargando pedidos para ganancias:', err);
+        if (!cancelled) setProfitOrders([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProfitOrdersLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeTab, profitPeriod, profitPeriodDate]);
 
   // Estado de productos desde PocketBase
   const [products, setProducts] = useState([]);
+  const [iceCreamProducts, setIceCreamProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -4010,6 +4106,40 @@ export default function CafeCosts() {
       configColl.unsubscribe('*').catch(() => {});
     };
   }, [dispatch]);
+
+  // Catálogo de Heladería: se suma al control de ganancias sin mezclarlo con
+  // las recetas de cafetería. El precio viene de PocketBase y el costo puede
+  // cargarse de forma simple por producto desde la misma calculadora.
+  useEffect(() => {
+    let cancelled = false;
+    const collection = pb.collection('products');
+
+    collection
+      .getFullList({ sort: 'name' })
+      .then((list) => {
+        if (!cancelled) setIceCreamProducts(list);
+      })
+      .catch((err) => console.warn('Error cargando productos de heladería para ganancias:', err));
+
+    collection
+      .subscribe('*', (event) => {
+        if (cancelled) return;
+        setIceCreamProducts((previous) => {
+          if (event.action === 'delete') return previous.filter((item) => item.id !== event.record.id);
+          const exists = previous.some((item) => item.id === event.record.id);
+          const next = exists
+            ? previous.map((item) => (item.id === event.record.id ? { ...item, ...event.record } : item))
+            : [...previous, event.record];
+          return next.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'));
+        });
+      })
+      .catch((err) => console.warn('Error suscribiendo heladería para ganancias:', err));
+
+    return () => {
+      cancelled = true;
+      collection.unsubscribe('*').catch(() => {});
+    };
+  }, []);
 
   // Sincronización explícita de config con PocketBase (colección cafe_config)
   const saveConfigToPb = useCallback(
@@ -5486,6 +5616,247 @@ export default function CafeCosts() {
     };
   }, [processedItems, evaluateVenta]);
 
+  const automaticProfitQuantities = useMemo(() => {
+    const quantities = {};
+    const cafeByName = new Map(processedItems.map((item) => [normalizeProfitText(item.name), item]));
+    const iceByName = new Map(iceCreamProducts.map((item) => [normalizeProfitText(item.name), item]));
+
+    profitOrders.forEach((order) => {
+      (Array.isArray(order.items) ? order.items : []).forEach((item) => {
+        const quantity = Math.max(1, Number(item.quantity || item.qty || 1));
+        const name = normalizeProfitText(item.name);
+        const cafe = cafeByName.get(name);
+        const ice = iceByName.get(name);
+        if (cafe) {
+          const requestedSize = normalizeProfitText(item.size || item.medida);
+          const variant = cafe.variants.find((candidate) =>
+            normalizeProfitText(candidate.sizeLabel) === requestedSize ||
+            normalizeProfitText(candidate.sizeKey) === requestedSize ||
+            (requestedSize.includes('8') && String(candidate.sizeKey).includes('8')) ||
+            (requestedSize.includes('12') && String(candidate.sizeKey).includes('12')) ||
+            (requestedSize.includes('16') && String(candidate.sizeKey).includes('16'))
+          ) || cafe.variants[0];
+          if (variant) {
+            const key = `${cafe.id}_${variant.sizeKey}`;
+            quantities[key] = (quantities[key] || 0) + quantity;
+          }
+        } else if (ice) {
+          const key = `ice_${ice.id}`;
+          quantities[key] = (quantities[key] || 0) + quantity;
+        }
+      });
+    });
+    return quantities;
+  }, [processedItems, iceCreamProducts, profitOrders]);
+
+  // Ganancia automática desde órdenes finalizadas en el período elegido.
+  const profitRows = useMemo(() => {
+    const query = profitSearch.trim().toLowerCase();
+    const cafeteriaRows = processedItems
+      .flatMap((item) =>
+        item.variants
+          .filter((variant) => Number(variant.price) > 0)
+          .map((variant) => {
+            const key = `${item.id}_${variant.sizeKey}`;
+            const quantity = Math.max(0, Math.floor(Number(automaticProfitQuantities[key]) || 0));
+            const sale = evaluateVenta(variant.price, variant.cost);
+            return {
+              key,
+              productId: item.id,
+              name: item.name,
+              category: item.category,
+              sizeLabel: variant.sizeLabel || variant.sizeKey,
+              price: Number(variant.price) || 0,
+              cost: Number(variant.cost) || 0,
+              quantity,
+              revenue: variant.price * quantity,
+              netRevenue: sale.netIncome * quantity,
+              totalCost: variant.cost * quantity,
+              profit: sale.profit * quantity,
+              margin: sale.margin,
+              isIceCream: false,
+            };
+          })
+      )
+      ;
+
+    const heladeriaRows = iceCreamProducts
+      .filter((product) => {
+        const label = `${product.name || ''} ${product.category || ''}`;
+        // El envío se recauda para el repartidor: no forma parte de la venta
+        // ni de la ganancia del local.
+        return !/\b(env[ií]o|delivery|reparto)\b/i.test(label);
+      })
+      .map((product) => {
+        const key = `ice_${product.id}`;
+        const price = Number(product.price ?? product.precio ?? 0) || 0;
+        const cost = Math.max(
+          0,
+          Number(
+            iceCreamCosts[product.id] ??
+              product.cost ??
+              product.cost_price ??
+              product.purchasePrice ??
+              product.purchase_price ??
+              0
+          ) || 0
+        );
+        const quantity = Math.max(0, Math.floor(Number(automaticProfitQuantities[key]) || 0));
+        const sale = evaluateVenta(price, cost);
+        return {
+          key,
+          productId: product.id,
+          name: product.name || 'Producto de heladería',
+          category: String(product.category || 'heladeria').toLowerCase(),
+          sizeLabel: 'Unidad',
+          price,
+          cost,
+          quantity,
+          revenue: price * quantity,
+          netRevenue: sale.netIncome * quantity,
+          totalCost: cost * quantity,
+          profit: sale.profit * quantity,
+          margin: sale.margin,
+          isIceCream: true,
+        };
+      })
+      .filter((row) => row.price > 0);
+
+    return [...cafeteriaRows, ...heladeriaRows]
+      .filter((row) => row.quantity > 0)
+      .filter((row) => {
+        const matchesCategory =
+          profitCategory === 'todas' ||
+          (profitCategory === 'heladeria' ? row.isIceCream : row.category === profitCategory);
+        const matchesSearch =
+          !query ||
+          row.name.toLowerCase().includes(query) ||
+          row.category.toLowerCase().includes(query) ||
+          row.sizeLabel.toLowerCase().includes(query);
+        return matchesCategory && matchesSearch;
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'es') || a.sizeLabel.localeCompare(b.sizeLabel, 'es'));
+  }, [processedItems, iceCreamProducts, iceCreamCosts, automaticProfitQuantities, profitSearch, profitCategory, evaluateVenta]);
+
+  const profitSummary = useMemo(() => {
+    return profitRows.reduce(
+      (summary, row) => {
+        if (row.cost <= 0) return summary;
+        summary.units += row.quantity;
+        summary.revenue += row.revenue;
+        summary.netRevenue += row.netRevenue;
+        summary.cost += row.totalCost;
+        summary.profit += row.profit;
+        return summary;
+      },
+      { units: 0, revenue: 0, netRevenue: 0, cost: 0, profit: 0 }
+    );
+  }, [profitRows]);
+
+  // Se muestran por separado: Heladería es la carga rápida de esta pestaña y
+  // Cafetería conserva sus costos calculados desde el recetario.
+  const iceCreamProfitRows = useMemo(
+    () => profitRows.filter((row) => row.isIceCream && row.cost > 0),
+    [profitRows]
+  );
+  const cafeteriaProfitRows = useMemo(
+    () => profitRows.filter((row) => !row.isIceCream && row.cost > 0),
+    [profitRows]
+  );
+  const missingCostProfitRows = useMemo(
+    () => profitRows.filter((row) => row.cost <= 0),
+    [profitRows]
+  );
+
+  const handleProfitQuantityChange = (key, value) => {
+    const quantity = Math.max(0, Math.floor(Number(value) || 0));
+    setProfitQuantities((previous) => ({ ...previous, [key]: quantity }));
+  };
+
+  const handleIceCreamCostChange = (productId, value) => {
+    setIceCreamCosts((previous) => ({
+      ...previous,
+      [productId]: Math.max(0, Number(value) || 0),
+    }));
+  };
+
+  const handleSaveProfitSnapshot = () => {
+    if (profitSummary.units === 0) return;
+    setProfitHistory((previous) => [
+      {
+        id: `${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        units: profitSummary.units,
+        revenue: profitSummary.revenue,
+        netRevenue: profitSummary.netRevenue,
+        cost: profitSummary.cost,
+        profit: profitSummary.profit,
+      },
+      ...previous,
+    ].slice(0, 20));
+    setPriceSuccessToast('✓ Cierre de ganancias guardado en esta PC');
+    setTimeout(() => setPriceSuccessToast(null), 3500);
+  };
+
+  const renderProfitTable = (rows) => (
+    <TableWrap>
+      <Table>
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Medida</th>
+            <th>Venta</th>
+            <th>Costo unit.</th>
+            <th>Margen</th>
+            <th style={{ width: 106 }}>Unidades</th>
+            <th>Ganancia</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key}>
+              <td>
+                <strong style={{ color: '#fff' }}>{row.name}</strong>
+                {row.isIceCream && (
+                  <span style={{ display: 'block', marginTop: 2, color: '#b6b8c9', fontSize: 10.5, fontWeight: 700 }}>
+                    Heladería
+                  </span>
+                )}
+              </td>
+              <td><span style={{ color: '#4ccd99', fontWeight: 700, fontSize: 11.5 }}>{row.sizeLabel}</span></td>
+              <td>${Math.round(row.price).toLocaleString('es-AR')}</td>
+              <td>
+                {row.isIceCream ? (
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={iceCreamCosts[row.productId] ?? (row.cost || '')}
+                    placeholder="Costo"
+                    onChange={(e) => handleIceCreamCostChange(row.productId, e.target.value)}
+                    aria-label={`Costo unitario de ${row.name}`}
+                    style={{ width: 82, padding: '6px 8px', borderRadius: 7, border: '1px solid rgba(251,191,36,.45)', background: 'rgba(0,0,0,.22)', color: '#fff', fontWeight: 750, outline: 'none' }}
+                  />
+                ) : (
+                  `$${Math.round(row.cost).toLocaleString('es-AR')}`
+                )}
+              </td>
+              <td><MarginPill $variant={row.margin >= 50 ? 'good' : row.margin >= 35 ? 'warn' : 'bad'}>{row.margin}%</MarginPill></td>
+              <td>
+                <span style={{ display: 'inline-block', minWidth: 36, color: '#fff', fontWeight: 850, textAlign: 'center' }}>
+                  {row.quantity}
+                </span>
+              </td>
+              <td style={{ color: row.profit >= 0 ? '#4ccd99' : '#ef4444', fontWeight: 800 }}>
+                {row.quantity > 0 ? `${row.profit >= 0 ? '+' : ''}$${Math.round(row.profit).toLocaleString('es-AR')}` : '-'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </TableWrap>
+  );
+
   // Cálculo del simulador interactivo
   const simResult = useMemo(() => {
     const effectiveSize = simCupType === 'milkshake' && simSize === '8oz' ? '12oz' : simSize;
@@ -5542,6 +5913,10 @@ export default function CafeCosts() {
           <TabButton $active={activeTab === 'menu'} onClick={() => setActiveTab('menu')}>
             <Coffee size={15} />
             <span>Ficha Menú</span>
+          </TabButton>
+          <TabButton $active={activeTab === 'profits'} onClick={() => setActiveTab('profits')}>
+            <TrendingUp size={15} />
+            <span>Ganancias</span>
           </TabButton>
           <TabButton $active={activeTab === 'recipes'} onClick={() => setActiveTab('recipes')}>
             <BookOpen size={15} />
@@ -6027,6 +6402,167 @@ export default function CafeCosts() {
       )}
 
       {/* PESTAÑA: RECETARIO EXCLUSIVO (SOLO RECETAS) */}
+      {activeTab === 'profits' && (
+        <div
+          style={{
+            flex: '0 0 auto',
+            minHeight: 'max-content',
+            width: '100%',
+            paddingBottom: 24,
+            boxSizing: 'border-box',
+          }}
+        >
+          <FilterBar>
+            <SearchInput>
+              <Search size={16} color="#A9AABC" />
+              <input
+                type="text"
+                placeholder="Buscar producto o medida..."
+                value={profitSearch}
+                onChange={(e) => setProfitSearch(e.target.value)}
+              />
+              {profitSearch && (
+                <button style={{ all: 'unset', cursor: 'pointer', color: '#A9AABC' }} onClick={() => setProfitSearch('')}>
+                  <X size={14} />
+                </button>
+              )}
+            </SearchInput>
+            <CategoryFilter>
+              <CatChip $active={profitCategory === 'todas'} onClick={() => setProfitCategory('todas')}>
+                Todas
+              </CatChip>
+              <CatChip $active={profitCategory === 'heladeria'} onClick={() => setProfitCategory('heladeria')}>
+                Heladería ({iceCreamProducts.length})
+              </CatChip>
+              {categories.map((category) => (
+                <CatChip
+                  key={category}
+                  $active={profitCategory === category}
+                  onClick={() => setProfitCategory(category)}
+                >
+                  {CATEGORY_NAMES[category] || category}
+                </CatChip>
+              ))}
+            </CategoryFilter>
+          </FilterBar>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 10,
+              marginBottom: 14,
+            }}
+          >
+            {[
+              ['Unidades con costo', profitSummary.units.toLocaleString('es-AR'), '#ffffff'],
+              ['Facturación bruta', `$${Math.round(profitSummary.revenue).toLocaleString('es-AR')}`, '#ffffff'],
+              ['Costo de elaboración', `$${Math.round(profitSummary.cost).toLocaleString('es-AR')}`, '#fbbf24'],
+              ['Ganancia neta', `$${Math.round(profitSummary.profit).toLocaleString('es-AR')}`, profitSummary.profit >= 0 ? '#4ccd99' : '#ef4444'],
+            ].map(([label, value, color]) => (
+              <div key={label} style={{ background: '#3d000f', border: '1px solid rgba(255,255,255,.1)', borderRadius: 10, padding: '11px 13px' }}>
+                <div style={{ color: '#B4B6C9', fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' }}>{label}</div>
+                <div style={{ color, fontSize: 19, fontWeight: 850, marginTop: 3 }}>{value}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+            <span style={{ color: '#B4B6C9', fontSize: 12 }}>
+              {profitOrdersLoading
+                ? 'Actualizando pedidos...'
+                : `Cálculo automático: ${getProfitPeriodRange(profitPeriod, profitPeriodDate).startKey} a ${getProfitPeriodRange(profitPeriod, profitPeriodDate).endKey} · ${profitOrders.length} pedido(s). No incluye envíos.`}
+            </span>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {[
+                ['day', 'Día'],
+                ['week', 'Semana'],
+                ['month', 'Mes'],
+              ].map(([key, label]) => (
+                <CatChip key={key} $active={profitPeriod === key} onClick={() => setProfitPeriod(key)}>
+                  {label}
+                </CatChip>
+              ))}
+              <input
+                type="date"
+                value={profitPeriodDate}
+                onChange={(e) => setProfitPeriodDate(e.target.value)}
+                aria-label="Fecha para el período de ganancias"
+                style={{ height: 31, padding: '0 8px', borderRadius: 7, border: '1px solid rgba(255,255,255,.16)', background: 'rgba(0,0,0,.22)', color: '#fff', fontWeight: 700, outline: 'none' }}
+              />
+            </div>
+          </div>
+
+          {iceCreamProfitRows.length > 0 && (
+            <section>
+              <div style={{ color: '#fff', fontSize: 15, fontWeight: 850, margin: '2px 0 8px' }}>
+                Heladería
+              </div>
+              {renderProfitTable(iceCreamProfitRows)}
+            </section>
+          )}
+
+          {cafeteriaProfitRows.length > 0 && (
+            <section style={{ marginTop: iceCreamProfitRows.length > 0 ? 22 : 0 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', margin: '2px 0 8px' }}>
+                <span style={{ color: '#fff', fontSize: 15, fontWeight: 850 }}>Cafetería</span>
+                <span style={{ color: '#B4B6C9', fontSize: 11.5 }}>Costos calculados desde Recetario</span>
+              </div>
+              {renderProfitTable(cafeteriaProfitRows)}
+            </section>
+          )}
+
+          {missingCostProfitRows.length > 0 && (
+            <FormCard style={{ marginTop: 22, border: '1px solid rgba(251,191,36,.5)' }}>
+              <h3 className="card-title" style={{ color: '#fbbf24' }}>
+                <AlertTriangle size={17} /> Productos sin costo cargado
+              </h3>
+              <p style={{ color: '#B4B6C9', fontSize: 12, margin: '0 0 10px' }}>
+                Estas ventas no se incluyen en la ganancia hasta que tengan costo. En Heladería podés cargarlo en la tabla; Cafetería se completa desde Recetario.
+              </p>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {missingCostProfitRows.map((row) => (
+                  <div key={row.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', padding: '8px 10px', borderRadius: 8, background: 'rgba(0,0,0,.18)' }}>
+                    <span style={{ color: '#fff', fontWeight: 750 }}>{row.name} <small style={{ color: '#B4B6C9' }}>{row.sizeLabel}</small></span>
+                    {row.isIceCream ? (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#fbbf24', fontSize: 11.5, fontWeight: 800 }}>
+                        {row.quantity} u. · $
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          placeholder="Costo"
+                          value={iceCreamCosts[row.productId] ?? ''}
+                          onChange={(e) => handleIceCreamCostChange(row.productId, e.target.value)}
+                          aria-label={`Costo unitario de ${row.name}`}
+                          style={{ width: 76, padding: '5px 7px', borderRadius: 6, border: '1px solid rgba(251,191,36,.5)', background: 'rgba(0,0,0,.22)', color: '#fff', fontWeight: 750, outline: 'none' }}
+                        />
+                      </label>
+                    ) : (
+                      <span style={{ color: '#fbbf24', fontSize: 12, fontWeight: 800 }}>{row.quantity} u. · completar Recetario</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </FormCard>
+          )}
+
+          {profitHistory.length > 0 && (
+            <FormCard style={{ marginTop: 14 }}>
+              <h3 className="card-title"><TrendingUp size={17} color="#4ccd99" /> Últimos cierres guardados</h3>
+              <div style={{ display: 'grid', gap: 7 }}>
+                {profitHistory.slice(0, 5).map((entry) => (
+                  <div key={entry.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'rgba(0,0,0,.2)', fontSize: 12 }}>
+                    <span style={{ color: '#B4B6C9' }}>{new Date(entry.createdAt).toLocaleString('es-AR')} · {entry.units} unidades</span>
+                    <span style={{ color: '#4ccd99', fontWeight: 800 }}>+${Math.round(entry.profit).toLocaleString('es-AR')}</span>
+                  </div>
+                ))}
+              </div>
+            </FormCard>
+          )}
+        </div>
+      )}
+
       {activeTab === 'recipes' && (
         <>
           <FilterBar>

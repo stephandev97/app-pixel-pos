@@ -9,6 +9,7 @@ import {
   Coffee,
   CupSoda,
   Flame,
+  Info,
   IceCreamCone,
   Minus,
   Plus,
@@ -60,9 +61,19 @@ import {
 import { isExtraInStock, isCupInStock, isDrinkCold } from '../../utils/cafeStockSync';
 import { getCleanSizeLabel } from '../Orders/baristaRecipesData';
 import ProductInfoIcon from './ProductInfoIcon';
-import { isProductAvailable, isProductOptionAvailable, isProductOptionFlagAvailable } from '../../utils/productStock';
+import { isProductOptionFlagAvailable } from '../../utils/productStock';
 
 const isElectron = !!window.electron;
+
+const formatCupName = (value = '') => {
+  const name = value.replace(/^\s+/, '');
+  return name ? name.charAt(0).toLocaleUpperCase('es-AR') + name.slice(1) : '';
+};
+
+const formatCupNameForOrder = (value = '') => {
+  const name = formatCupName(value).trim();
+  return name ? `${name} :)` : '';
+};
 
 export default function CardProduct({
   name,
@@ -336,50 +347,28 @@ export default function CardProduct({
   // --- Estados de selección ---
   const [open, setOpen] = useState(false);
   const [stockPanelOpen, setStockPanelOpen] = useState(false);
-  const [selectedTemperature, setSelectedTemperature] = useState('Caliente');
+  const [selectedTemperature, setSelectedTemperature] = useState('');
   const [selectedSize, setSelectedSize] = useState('');
   const [selectedExtraIds, setSelectedExtraIds] = useState([]);
   const [isExtrasExpanded, setIsExtrasExpanded] = useState(false);
   const [selectedVariety, setSelectedVariety] = useState('');
   const [selectedFlavor, setSelectedFlavor] = useState(null);
   const [withCinnamon, setWithCinnamon] = useState(false);
+  const [cinnamonChoiceMade, setCinnamonChoiceMade] = useState(false);
   const [withCoffee, setWithCoffee] = useState(true);
   const [vasoName, setVasoName] = useState('');
+  const [requiresCupName, setRequiresCupName] = useState(true);
   const [hasNote, setHasNote] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [isHoveredSubmit, setIsHoveredSubmit] = useState(false);
+  const [showFlavorShortcutInfo, setShowFlavorShortcutInfo] = useState(false);
+  const [isFlavorShortcutInfoHovered, setIsFlavorShortcutInfoHovered] = useState(false);
   const { cartItems } = useSelector((state) => state.cart);
   const [flavorCounts, setFlavorCounts] = useState({});
-  const productAvailable = isProductAvailable(stock);
-
-  const renderStockControl = () => onUpdateStock ? (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setStockPanelOpen(true);
-      }}
-      style={{
-        position: 'absolute',
-        top: 7,
-        right: 7,
-        zIndex: 4,
-        border: `1px solid ${productAvailable ? '#bbf7d0' : '#fecaca'}`,
-        borderRadius: 999,
-        padding: '3px 7px',
-        background: productAvailable ? '#f0fdf4' : '#fef2f2',
-        color: productAvailable ? '#166534' : '#b91c1c',
-        fontSize: 9,
-        lineHeight: 1.2,
-        fontWeight: 800,
-        cursor: 'pointer',
-      }}
-      title="Administrar disponibilidad"
-    >
-      {productAvailable ? 'Stock' : 'Agotado'}
-    </button>
-  ) : null;
+  // En el POS el catálogo siempre se puede vender: el estado de stock se usa
+  // únicamente para administrarlo, no para bloquear productos o variantes.
+  const productAvailable = true;
+  const isOptionAvailable = () => true;
 
   const renderStockPanel = () => stockPanelOpen && createPortal(
     <>
@@ -574,6 +563,10 @@ export default function CardProduct({
 
   // Detección de bebidas que admiten canela (Cappuccino, Latte, Mocca, etc. o configurado en PocketBase)
   const supportsCinnamonOption = useMemo(() => {
+    // La canela se ofrece únicamente en cappuccino, incluso si la configuración
+    // general del producto llegara a habilitarla en otras bebidas.
+    if (!isCappuccino) return false;
+
     const explicitCinnamon =
       permite_canela ??
       opcion_canela ??
@@ -619,6 +612,7 @@ export default function CardProduct({
     canela_opcion,
     canela,
     restProps,
+    isCappuccino,
     isPasteleriaOrFood,
     category,
     normalizedName,
@@ -757,14 +751,14 @@ export default function CardProduct({
       if (norm.includes('crema')) {
         return Boolean(crema);
       }
-      // Canela (si es Cappuccino, ya cuenta con el toggle booleano superior, no duplicar en extras)
-      if (norm.includes('canela') && isCappuccino) {
+      // Canela solo se gestiona con el selector propio del cappuccino.
+      if (norm.includes('canela')) {
         return false;
       }
 
       return true;
     },
-    [leche_almendras, isMilkDrink, extra_shot, crema, isCappuccino]
+    [leche_almendras, isMilkDrink, extra_shot, crema]
   );
 
   const allowedCafeteriaExtras = useMemo(() => {
@@ -806,26 +800,6 @@ export default function CardProduct({
           name: 'Leche Almendras',
           price_extra: 0,
           inStock: isExtraInStock({ name: 'leche almendras' }, extrasStock),
-        });
-      }
-    }
-
-    // Si NO es Cappuccino y es bebida de cafetería, asegurar que "Canela" esté como opción sin costo
-    if (!isCappuccino && !isPasteleriaOrFood && category !== 'extra') {
-      const hasCinnamonAlready = list.some((e) => {
-        const norm = (e?.name || e?.title || '')
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-        return norm.includes('canela');
-      });
-
-      if (!hasCinnamonAlready) {
-        list.push({
-          id: 'extra-canela-free',
-          name: 'Canela',
-          price_extra: 0,
-          inStock: true,
         });
       }
     }
@@ -915,9 +889,9 @@ export default function CardProduct({
     [name, category, isCafeteriaProduct, description, descripcion, recipes, recipe8oz, recipe12oz, recipe16oz, restProps]
   );
 
-  // Si es una bebida de cafetería y no es ya frappé/milkshake/pastelería,
-  // permite elegir entre Caliente y Frío (Latte, Mocca, Mocca Blanco, Caramel Macchiato, Americano, Cappuccino, etc.)
-  // Respeta el booleano configurado en PocketBase (permite_frio, opcion_frio, allow_cold)
+  // Solo las bebidas con doble versión reciben este selector. PocketBase puede
+  // habilitarlo explícitamente; si no, usamos una lista conservadora para no
+  // ofrecer frío en bebidas que son solo calientes.
   const supportsTemperatureOption = useMemo(() => {
     // 1. Si explícitamente se configuró en PocketBase que NO permite frío:
     const explicitColdConfig =
@@ -927,14 +901,18 @@ export default function CardProduct({
       restProps?.permite_frio ??
       restProps?.opcion_frio ??
       restProps?.allow_cold;
+    const explicitColdValue =
+      typeof explicitColdConfig === 'string'
+        ? explicitColdConfig.trim().toLowerCase()
+        : explicitColdConfig;
 
-    if (explicitColdConfig === false) return false;
+    if (explicitColdValue === false || explicitColdValue === 'false') return false;
 
     // 2. Si ya es intrínsecamente fría (frappé, milkshake, smoothie), pastelería o extra:
     if (isInherentlyCold || isPasteleriaOrFood || category === 'extra') return false;
 
     // 3. Si explícitamente se configuró que SÍ permite frío:
-    if (explicitColdConfig === true) return true;
+    if (explicitColdValue === true || explicitColdValue === 'true') return true;
 
     // 4. Bebidas que por su naturaleza tradicional son exclusivamente calientes:
     const isHotOnlyDrink =
@@ -947,22 +925,15 @@ export default function CardProduct({
 
     if (isHotOnlyDrink) return false;
 
-    // 5. Bebidas de café clásicas que admiten versión fría (Latte, Mocca, Caramel Macchiato, Americano, Cappuccino, etc.)
-    const isCoffeeBeverage =
-      category === 'clasico' ||
-      category === 'cafeteria' ||
-      category === 'Cafetería' ||
-      isCafeteria ||
-      Number(price_8oz) > 0 ||
-      Number(price_12oz) > 0 ||
-      Number(price_16oz) > 0 ||
+    // 5. Valores por defecto: solo recetas que existen naturalmente en ambas versiones.
+    const isDualTemperatureCoffee =
       normalizedName.includes('latte') ||
       normalizedName.includes('mocca') ||
-      normalizedName.includes('cappuccino') ||
+      normalizedName.includes('mocha') ||
       normalizedName.includes('americano') ||
       normalizedName.includes('macchiato');
 
-    return Boolean(isCoffeeBeverage);
+    return Boolean(isCafeteria && isDualTemperatureCoffee);
   }, [
     permite_frio,
     opcion_frio,
@@ -970,11 +941,7 @@ export default function CardProduct({
     restProps,
     isInherentlyCold,
     isPasteleriaOrFood,
-    category,
     isCafeteria,
-    price_8oz,
-    price_12oz,
-    price_16oz,
     normalizedName,
   ]);
 
@@ -986,31 +953,58 @@ export default function CardProduct({
     return isDrinkCold({ category, name });
   }, [isInherentlyCold, supportsTemperatureOption, selectedTemperature, category, name]);
 
+  const temperatureBadge = useMemo(() => {
+    // Solo bebidas: los alimentos, extras y pastelería no necesitan indicador.
+    if (!isCafeteriaProduct || isPasteleriaOrFood || category === 'extra') return null;
+    const both = supportsTemperatureOption;
+    const coldOnly = !both && (isInherentlyCold || isDrinkCold({ category, name }));
+    const iconStyle = { flexShrink: 0, display: 'block' };
+    return (
+      <span
+        title={both ? 'Disponible caliente y fría' : coldOnly ? 'Bebida fría' : 'Bebida caliente'}
+        aria-label={both ? 'Caliente y fría' : coldOnly ? 'Fría' : 'Caliente'}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
+      >
+        {both ? <Flame size={14} strokeWidth={2.5} color="#b91c1c" style={iconStyle} /> : null}
+        {both || coldOnly ? <Snowflake size={14} strokeWidth={2.5} color="#0284c7" style={iconStyle} /> : null}
+        {!both && !coldOnly ? <Flame size={14} strokeWidth={2.5} color="#b91c1c" style={iconStyle} /> : null}
+      </span>
+    );
+  }, [isCafeteriaProduct, isPasteleriaOrFood, category, supportsTemperatureOption, isInherentlyCold, name]);
+
   const handleTemperatureChange = (temp) => {
     setSelectedTemperature(temp);
-    if (selectedSize) {
-      const willBeCold = temp === 'Frío';
-      const isSizeStillInStock = isCupInStock(selectedSize, willBeCold, cupSizesStock);
-      if (!isSizeStillInStock) {
-        setSelectedSize('');
-      }
-    }
+    // El tamaño depende de la temperatura (8oz no está disponible en frío).
+    // Al cambiarla se vuelve a elegir para mantener el flujo por pasos.
+    setSelectedSize('');
   };
 
-  const allConfiguredSizes = useMemo(() => {
-    if (isSmoothie) {
-      return [
-        {
-          size: '12oz',
-          label: '12oz (Única medida)',
-          name: '12oz',
-          oz: '12 oz',
-          price: price || Number(price_12oz) || 7500,
-          inStock: isCupInStock('12oz', true, cupSizesStock),
-        },
-      ];
+  const modalTemperature = useMemo(() => {
+    if (!isCafeteriaProduct || isPasteleriaOrFood || category === 'extra') return null;
+    if (supportsTemperatureOption) return selectedTemperature || null;
+
+    return isInherentlyCold || isDrinkCold({ category, name }) ? 'Frío' : 'Caliente';
+  }, [
+    isCafeteriaProduct,
+    isPasteleriaOrFood,
+    category,
+    supportsTemperatureOption,
+    selectedTemperature,
+    isInherentlyCold,
+    name,
+  ]);
+
+  const modalTitle = useMemo(() => {
+    const baseName = isFrappe && !/frapp[eé]/i.test(name) ? `Frappe ${name}` : String(name || '');
+
+    if (supportsTemperatureOption && selectedTemperature === 'Frío') {
+      return /^iced\s+/i.test(baseName) ? baseName : `Iced ${baseName}`;
     }
 
+    return baseName;
+  }, [isFrappe, name, supportsTemperatureOption, selectedTemperature]);
+
+  const allConfiguredSizes = useMemo(() => {
     const list = [];
     const p8 = Number(price_8oz);
     const p12 = Number(price_12oz);
@@ -1053,15 +1047,21 @@ export default function CardProduct({
     return allConfiguredSizes.filter((sz) => sz.inStock);
   }, [allConfiguredSizes]);
 
+  const isTemperatureChosen =
+    !supportsTemperatureOption || selectedTemperature === 'Caliente' || selectedTemperature === 'Frío';
+
   const hasConfiguredSizes = allConfiguredSizes.length > 0;
-  const isOutOfCupStock = isCafeteria && hasConfiguredSizes && availableSizes.length === 0;
+  const isSmoothieCupInStock = !isSmoothie || isCupInStock('12oz', true, cupSizesStock);
+  const isOutOfCupStock =
+    isCafeteria &&
+    ((hasConfiguredSizes && availableSizes.length === 0) || !isSmoothieCupInStock);
 
   // Auto-seleccionar tamaño cuando solo hay 1 medida con stock disponible
   useEffect(() => {
-    if (open && availableSizes.length === 1 && !selectedSize) {
+    if (open && isTemperatureChosen && availableSizes.length === 1 && !selectedSize) {
       setSelectedSize(availableSizes[0].size);
     }
-  }, [open, availableSizes, selectedSize]);
+  }, [open, availableSizes, selectedSize, isTemperatureChosen]);
 
   // Si un extra seleccionado se queda sin stock, quitarlo de la selección
   useEffect(() => {
@@ -1082,10 +1082,44 @@ export default function CardProduct({
 
   const isVarietyRequired = cafeteriaProductOptions.length > 0;
   const isVarietyValid = !isVarietyRequired || Boolean(selectedVariety);
+  const showsCupNameField =
+    isSmoothie || (category !== 'pasteleria' && category !== 'Pastelería');
+  const isCupNameValid =
+    !showsCupNameField || !requiresCupName || Boolean(vasoName.trim());
+  const isCinnamonChoiceValid = !isCappuccino || !supportsCinnamonOption || cinnamonChoiceMade;
 
-  const isCafeteriaValid = !isOutOfCupStock && isSizeValid && isVarietyValid;
+  const isCafeteriaValid =
+    isTemperatureChosen &&
+    !isOutOfCupStock &&
+    isSizeValid &&
+    isVarietyValid &&
+    isCinnamonChoiceValid &&
+    isCupNameValid;
+  const hasCafeteriaPrompt = !isCafeteriaValid && !isOutOfCupStock;
+  const temperatureStepNumber = supportsTemperatureOption ? 1 : 0;
+  const sizeStepNumber = temperatureStepNumber + 1;
+  const varietyStepNumber = sizeStepNumber + 1;
+  const cinnamonStepNumber = varietyStepNumber + (isVarietyRequired ? 1 : 0);
+  const cupNameStepNumber = cinnamonStepNumber + (isCappuccino && supportsCinnamonOption ? 1 : 0);
+  const stepTitleStyle = {
+    fontSize: 13.5,
+    fontWeight: 850,
+    color: '#1e293b',
+    textTransform: 'uppercase',
+    letterSpacing: '0.4px',
+  };
+  const stepSectionStyle = {
+    padding: '11px',
+    borderRadius: 12,
+    border: '1px solid #e2e8f0',
+    background: '#ffffff',
+    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.035)',
+  };
 
   const basePrice = useMemo(() => {
+    if (isSmoothie) {
+      return Number(price) || Number(price_12oz) || 7500;
+    }
     if (availableSizes.length > 1) {
       const selectedSizeObj = availableSizes.find((sz) => sz.size === selectedSize);
       return selectedSizeObj ? selectedSizeObj.price : availableSizes[0]?.price || 0;
@@ -1094,7 +1128,7 @@ export default function CardProduct({
       return availableSizes[0].price;
     }
     return price || 0;
-  }, [availableSizes, selectedSize, price]);
+  }, [isSmoothie, availableSizes, selectedSize, price, price_12oz]);
 
   // Suma total de los adicionales seleccionados (usando el campo price_extra plano de cada registro extra)
   const extrasPriceTotal = useMemo(() => {
@@ -1180,7 +1214,11 @@ export default function CardProduct({
     } else if (isFrappe && !/frapp[eé]/i.test(finalProductName)) {
       finalProductName = `Frappe ${finalProductName}`;
     } else if (isFrio && !isInherentlyCold) {
-      finalProductName = `${name} (Frío)`;
+      const baseIcedName = String(name || '')
+        .replace(/^iced\s+/i, '')
+        .replace(/\s*\(fr[ií]o\)\s*$/i, '')
+        .trim();
+      finalProductName = `Iced ${baseIcedName}`;
     }
     const finalSizeLabel = isSmoothie
       ? '12oz'
@@ -1235,7 +1273,7 @@ export default function CardProduct({
         sinCafe: isSinCafeSelected,
         withoutCoffee: isSinCafeSelected,
         isSinCafe: isSinCafeSelected,
-        vaso: vasoName.trim(),
+        vaso: formatCupNameForOrder(vasoName),
         sabores: finalSabores,
         smoothieFlavor: isSmoothie ? flavorLabel : undefined,
         sabor: flavorLabel || undefined,
@@ -1246,14 +1284,16 @@ export default function CardProduct({
 
     // Reset options
     setSelectedSize('');
-    setSelectedTemperature('Caliente');
+    setSelectedTemperature(supportsTemperatureOption ? '' : 'Caliente');
     setSelectedVariety('');
     setSelectedFlavor(null);
     setSelectedExtraIds([]);
     setWithCinnamon(false);
+    setCinnamonChoiceMade(false);
     setWithCoffee(true);
     setIsExtrasExpanded(false);
     setVasoName('');
+    setRequiresCupName(true);
     setHasNote(false);
     setNoteText('');
     setOpen(false);
@@ -1393,7 +1433,7 @@ export default function CardProduct({
   };
 
   // --- Form ---
-  const { control, register, handleSubmit, setError, clearErrors, watch, reset } = useForm({
+  const { control, register, handleSubmit, setError, clearErrors, watch, reset, getValues } = useForm({
     defaultValues: {
       sabores: [{ value: '' }], // siempre al menos 1
       detalle: '',
@@ -1420,8 +1460,9 @@ export default function CardProduct({
     setHasNote(Boolean(existingInCart?.note || existingInCart?.listdetalle));
     setNoteText(existingInCart?.note || existingInCart?.listdetalle || '');
     reset((curr) => ({ ...curr, usarDetalle: false, detalle: '' }));
-    setSelectedTemperature('Caliente');
+    setSelectedTemperature(supportsTemperatureOption ? '' : 'Caliente');
     setIsExtrasExpanded(false);
+    setRequiresCupName(true);
     setOpen(true);
   };
 
@@ -1432,6 +1473,31 @@ export default function CardProduct({
       normalizedName.includes('1/2') ||
       normalizedName.includes('1 kg') ||
       normalizedName.includes('1kg'));
+
+  useEffect(() => {
+    if (!open || !isHeladoProduct) return undefined;
+
+    const handleFlavorCountShortcut = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
+
+      const target = event.target;
+      const tagName = String(target?.tagName || '').toLowerCase();
+      if (tagName === 'textarea' || target?.isContentEditable) return;
+
+      const requestedCount = Number(event.key);
+      if (requestedCount > maxSabores) return;
+
+      const currentFlavors = getValues('sabores') || [];
+      replace(
+        Array.from({ length: requestedCount }, (_, index) => currentFlavors[index] || { value: '' })
+      );
+      clearErrors('sabores');
+      event.preventDefault();
+    };
+
+    window.addEventListener('keydown', handleFlavorCountShortcut);
+    return () => window.removeEventListener('keydown', handleFlavorCountShortcut);
+  }, [open, isHeladoProduct, maxSabores, getValues, replace, clearErrors]);
 
   const selectedFlavorsCount = (watchedSabores || [])
     .map((s) => (typeof s === 'string' ? s : s?.value || s?.label))
@@ -1445,7 +1511,10 @@ export default function CardProduct({
     setHasNote(false);
     setNoteText('');
     setIsHoveredSubmit(false);
+    setShowFlavorShortcutInfo(false);
+    setIsFlavorShortcutInfoHovered(false);
     setIsExtrasExpanded(false);
+    setRequiresCupName(true);
     setOpen(false);
   };
 
@@ -1507,11 +1576,14 @@ export default function CardProduct({
       ...selectCompact,
       control: (base, state) => ({
         ...base,
-        background: '#fff',
-        borderColor: state.isFocused ? '#111' : '#e6e6ee',
-        boxShadow: state.isFocused ? '0 0 0 3px rgba(0,0,0,.08)' : 'none',
-        minHeight: 36,
-        height: 36,
+        background: state.isFocused ? '#fffafb' : '#ffffff',
+        borderColor: state.isFocused ? '#8f0021' : '#dbe0e8',
+        borderWidth: '1.5px',
+        boxShadow: state.isFocused ? '0 0 0 3px rgba(143,0,33,.11)' : '0 1px 3px rgba(15,23,42,.035)',
+        minHeight: 42,
+        height: 42,
+        borderRadius: 10,
+        transition: 'all 0.15s ease',
         fontSize: 13,
         fontFamily: 'Inter, sans-serif',
       }),
@@ -1534,17 +1606,62 @@ export default function CardProduct({
       }),
       option: (base, state) => ({
         ...base,
-        color: '#111',
-        background: state.isFocused ? '#eef2ff' : '#fff',
+        color: state.isSelected ? '#fff' : '#1e293b',
+        background: state.isSelected ? '#6b0019' : state.isFocused ? '#fff1f3' : '#fff',
+        fontWeight: state.isSelected ? 800 : 600,
+        padding: '9px 11px',
         fontFamily: 'Inter, sans-serif', // hover suave
       }),
       menu: (base) => ({
         ...base,
         zIndex: 9999,
+        borderRadius: 12,
+        overflow: 'hidden',
+        border: '1px solid #e2e8f0',
+        boxShadow: '0 12px 28px rgba(15,23,42,.16)',
         fontFamily: 'Inter, sans-serif', // evita quedar tapado
       }),
+      menuList: (base) => ({ ...base, padding: 4, maxHeight: 230 }),
+      menuPortal: (base) => ({ ...base, zIndex: 100100 }),
     }),
     []
+  );
+
+  // El selector de sabores de helado puede aprovechar la pantalla completa sin
+  // invadir la barra fija para ir al pedido.
+  const flavorSelectStyles = useMemo(
+    () => ({
+      ...selectStylesFix,
+      menu: (base) => ({
+        ...base,
+        zIndex: 9999,
+        marginTop: 0,
+        marginBottom: 16,
+        borderRadius: '0 0 14px 14px',
+        overflow: 'hidden',
+        border: '1px solid #e2e8f0',
+        boxShadow: '0 12px 28px rgba(15,23,42,.16)',
+      }),
+      menuList: (base) => ({
+        ...base,
+        padding: 4,
+        // Conserva margen respecto del borde y de la barra inferior del POS.
+        maxHeight: 'min(520px, calc(100vh - 236px))',
+        borderRadius: '0 0 13px 13px',
+      }),
+      groupHeading: (base) => ({
+        ...base,
+        margin: 0,
+        padding: '9px 10px 5px',
+        color: '#8f0021',
+        fontFamily: 'Inter, sans-serif',
+        fontSize: 10,
+        fontWeight: 850,
+        letterSpacing: '.06em',
+        textTransform: 'uppercase',
+      }),
+    }),
+    [selectStylesFix]
   );
 
   const hasFlavors = flatOptions.length > 0 || groupOptions.length > 0;
@@ -1588,17 +1705,20 @@ export default function CardProduct({
           onClick={() => {
             if (!productAvailable) return;
             if (isOutOfCupStock) {
-              setWithCinnamon(isCappuccino);
+              setWithCinnamon(false);
+              setCinnamonChoiceMade(false);
               setWithCoffee(true);
               setOpen(true);
               return;
             }
             if (needsModal) {
               setSelectedSize(isSmoothie ? '12oz' : '');
+              setSelectedTemperature(supportsTemperatureOption ? '' : 'Caliente');
               setSelectedVariety('');
               setSelectedFlavor(null);
               setSelectedExtraIds([]);
-              setWithCinnamon(isCappuccino);
+              setWithCinnamon(false);
+              setCinnamonChoiceMade(false);
               setWithCoffee(true);
               setVasoName('');
               setHasNote(false);
@@ -1614,9 +1734,9 @@ export default function CardProduct({
           }}
           $isElectron={isElectron}
         >
-          {renderStockControl()}
           <div className="left">
             <span className="name">{name?.trim()}</span>
+            {temperatureBadge}
             <ProductInfoIcon product={productInfoData} size="small" />
             {isOutOfCupStock && (
               <span
@@ -1649,6 +1769,7 @@ export default function CardProduct({
                   setSelectedFlavor(null);
                   setSelectedExtraIds([]);
                   setWithCinnamon(false);
+                  setCinnamonChoiceMade(false);
                   setIsExtrasExpanded(false);
                   setVasoName('');
                   setHasNote(false);
@@ -1679,8 +1800,21 @@ export default function CardProduct({
                         wordBreak: 'break-word',
                       }}
                     >
-                      {isFrappe && !/frapp[eé]/i.test(name) ? `Frappe ${name}` : name}
+                      {modalTitle}
                     </a>
+                    {modalTemperature && (
+                      <span
+                        title={modalTemperature === 'Frío' ? 'Bebida fría' : 'Bebida caliente'}
+                        aria-label={modalTemperature === 'Frío' ? 'Bebida fría' : 'Bebida caliente'}
+                        style={{ display: 'inline-flex', flexShrink: 0 }}
+                      >
+                        {modalTemperature === 'Frío' ? (
+                          <Snowflake size={18} strokeWidth={2.4} color="#0284c7" />
+                        ) : (
+                          <Flame size={18} strokeWidth={2.4} color="#b91c1c" />
+                        )}
+                      </span>
+                    )}
                     {isSmoothie && (
                       <span
                         style={{
@@ -1702,7 +1836,7 @@ export default function CardProduct({
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     {/* Switch Boolean Caliente / Frío (más grande) */}
-                    {supportsTemperatureOption && (
+                    {false && supportsTemperatureOption && (
                       <div
                         onClick={() => handleTemperatureChange(selectedTemperature === 'Frío' ? 'Caliente' : 'Frío')}
                         title={`Cambiar a ${selectedTemperature === 'Frío' ? 'Caliente' : 'Frío'}`}
@@ -1775,6 +1909,7 @@ export default function CardProduct({
                         setSelectedFlavor(null);
                         setSelectedExtraIds([]);
                         setWithCinnamon(false);
+                        setCinnamonChoiceMade(false);
                         setIsExtrasExpanded(false);
                         setVasoName('');
                         setHasNote(false);
@@ -1814,9 +1949,32 @@ export default function CardProduct({
                     msOverflowStyle: 'none',
                   }}
                 >
+                  {supportsTemperatureOption && (
+                    <section style={{ ...stepSectionStyle, marginBottom: 14 }}>
+                      <div style={{ ...stepTitleStyle, marginBottom: 8 }}>
+                        {temperatureStepNumber}. Tipo de bebida <span style={{ color: '#e11d48' }}>*</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                        {[
+                          { value: 'Caliente', label: 'Caliente', hint: 'Vaso para café', icon: Flame, color: '#991b1b', bg: '#fef2f2', border: '#fecaca' },
+                          { value: 'Frío', label: 'Fría', hint: 'Con hielo', icon: Snowflake, color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd' },
+                        ].map(({ value, label, hint, icon: Icon, color, bg, border }) => {
+                          const active = selectedTemperature === value;
+                          return (
+                            <button key={value} type="button" onClick={() => handleTemperatureChange(value)} style={{ minHeight: 68, borderRadius: 11, border: `2px solid ${active ? color : border}`, background: active ? bg : '#fff', color, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontFamily: 'Inter, sans-serif', boxShadow: active ? `0 3px 10px ${color}22` : '0 1px 3px rgba(0,0,0,.04)', transition: 'all .15s ease', position: 'relative', boxSizing: 'border-box' }}>
+                              <Icon size={21} strokeWidth={2.4} />
+                              <span style={{ display: 'grid', textAlign: 'left', gap: 2 }}><strong style={{ fontSize: 14 }}>{label}</strong><span style={{ fontSize: 10.5, fontWeight: 650, opacity: .8 }}>{hint}</span></span>
+                              {active && <span style={{ position: 'absolute', top: 6, right: 6, width: 17, height: 17, borderRadius: '50%', background: color, color: '#fff', display: 'grid', placeItems: 'center' }}><Check size={12} strokeWidth={3} /></span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
                   {/* Selección de Tamaño con Gran Protagonismo */}
                   {allConfiguredSizes.length > 0 && (
-                    <div style={{ marginBottom: 14 }}>
+                    <div style={{ ...stepSectionStyle, marginBottom: 14, opacity: isTemperatureChosen ? 1 : 0.45, transition: 'opacity .15s ease' }}>
                       <div
                         style={{
                           display: 'flex',
@@ -1826,31 +1984,26 @@ export default function CardProduct({
                         }}
                       >
                         <span
+                          style={stepTitleStyle}
+                        >
+                          {sizeStepNumber}. Tamaño del vaso <span style={{ color: '#e11d48' }}>*</span>
+                        </span>
+                        <span
                           style={{
-                            fontSize: 12.5,
-                            fontWeight: 800,
-                            color: '#1e293b',
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.4px',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: '#475569',
+                            background: '#f1f5f9',
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            border: '1px solid #cbd5e1',
+                            visibility: selectedSize ? 'visible' : 'hidden',
+                            minWidth: 52,
+                            textAlign: 'center',
                           }}
                         >
-                          Tamaño del vaso <span style={{ color: '#e11d48' }}>*</span>
+                          {allConfiguredSizes.find((s) => s.size === selectedSize)?.label || 'Tamaño'}
                         </span>
-                        {selectedSize && (
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 700,
-                              color: '#4d0012',
-                              background: '#fff0f3',
-                              padding: '2px 8px',
-                              borderRadius: 6,
-                              border: '1px solid rgba(77, 0, 18, 0.1)',
-                            }}
-                          >
-                            {allConfiguredSizes.find((s) => s.size === selectedSize)?.label || selectedSize}
-                          </span>
-                        )}
                       </div>
 
                       <div
@@ -1862,10 +2015,17 @@ export default function CardProduct({
                       >
                         {allConfiguredSizes.map((sz) => {
                           const isSelected = selectedSize === sz.size;
-                          const inStock = sz.inStock;
+                          const inStock = sz.inStock && isTemperatureChosen;
+                          const isColdSelection = isColdDrink;
+                          const selectedAccent = isColdSelection ? '#0284c7' : '#4d0012';
+                          const selectedText = isColdSelection ? '#0369a1' : '#4d0012';
+                          const selectedBackground = isColdSelection ? '#f0f9ff' : '#fff5f7';
+                          const selectedShadow = isColdSelection
+                            ? '0 3px 10px rgba(2, 132, 199, 0.15)'
+                            : '0 3px 10px rgba(77, 0, 18, 0.15)';
                           const iconSize = sz.size === '8oz' ? 14 : sz.size === '12oz' ? 16 : 18;
-                          const CupIcon = selectedTemperature === 'Frío' ? CupSoda : Coffee;
-                          const iconColor = !inStock ? '#9ca3af' : isSelected ? '#4d0012' : '#475569';
+                          const CupIcon = isColdSelection ? CupSoda : Coffee;
+                          const iconColor = !inStock ? '#9ca3af' : isSelected ? selectedAccent : '#475569';
 
                           return (
                             <button
@@ -1875,9 +2035,11 @@ export default function CardProduct({
                               onClick={() => inStock && setSelectedSize(sz.size)}
                               title={
                                 !inStock
-                                  ? selectedTemperature === 'Frío' && sz.size === '8oz'
-                                    ? 'Las bebidas frías no se sirven en 8oz'
-                                    : 'Sin stock de vasos para esta medida'
+                                  ? !isTemperatureChosen
+                                    ? 'Primero elegí si la bebida es caliente o fría'
+                                    : selectedTemperature === 'Frío' && sz.size === '8oz'
+                                      ? 'Las bebidas frías no se sirven en 8oz'
+                                      : 'Sin stock de vasos para esta medida'
                                   : ''
                               }
                               style={{
@@ -1891,21 +2053,22 @@ export default function CardProduct({
                                 borderColor: !inStock
                                   ? '#e4e4e7'
                                   : isSelected
-                                    ? '#4d0012'
+                                    ? selectedAccent
                                     : '#e2e8f0',
                                 background: !inStock
                                   ? '#f4f4f5'
                                   : isSelected
-                                    ? '#fff5f7'
+                                    ? selectedBackground
                                     : '#ffffff',
                                 boxShadow: isSelected
-                                  ? '0 3px 10px rgba(77, 0, 18, 0.15)'
+                                  ? selectedShadow
                                   : '0 1px 3px rgba(0, 0, 0, 0.04)',
                                 cursor: inStock ? 'pointer' : 'not-allowed',
                                 transition: 'all 0.15s ease',
                                 opacity: inStock ? 1 : 0.5,
                                 outline: 'none',
                                 position: 'relative',
+                                boxSizing: 'border-box',
                               }}
                             >
                               {/* Fila superior: Ícono y Nombre */}
@@ -1927,7 +2090,7 @@ export default function CardProduct({
                                   style={{
                                     fontSize: 13,
                                     fontWeight: 800,
-                                    color: !inStock ? '#9ca3af' : isSelected ? '#4d0012' : '#1e293b',
+                                    color: !inStock ? '#9ca3af' : isSelected ? selectedText : '#1e293b',
                                     textDecoration: inStock ? 'none' : 'line-through',
                                   }}
                                 >
@@ -1940,7 +2103,7 @@ export default function CardProduct({
                                 style={{
                                   fontSize: 10.5,
                                   fontWeight: 600,
-                                  color: !inStock ? '#a1a1aa' : isSelected ? '#831843' : '#64748b',
+                                  color: !inStock ? '#a1a1aa' : isSelected ? selectedText : '#64748b',
                                   marginBottom: 4,
                                 }}
                               >
@@ -1956,14 +2119,20 @@ export default function CardProduct({
                                     color: !inStock
                                       ? '#a1a1aa'
                                       : isSelected
-                                        ? '#4d0012'
+                                        ? selectedText
                                         : '#475569',
                                     background: isSelected
-                                      ? 'rgba(77, 0, 18, 0.09)'
+                                      ? isColdSelection
+                                        ? 'rgba(2, 132, 199, 0.09)'
+                                        : 'rgba(77, 0, 18, 0.09)'
                                       : '#f1f5f9',
                                     padding: '1px 6px',
                                     borderRadius: 5,
-                                    border: isSelected ? '1px solid rgba(77, 0, 18, 0.15)' : '1px solid #e2e8f0',
+                                    border: isSelected
+                                      ? isColdSelection
+                                        ? '1px solid rgba(2, 132, 199, 0.16)'
+                                        : '1px solid rgba(77, 0, 18, 0.15)'
+                                      : '1px solid #e2e8f0',
                                     textDecoration: inStock ? 'none' : 'line-through',
                                     width: '88%',
                                     textAlign: 'center',
@@ -1979,6 +2148,15 @@ export default function CardProduct({
                     </div>
                   )}
 
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      opacity: isTemperatureChosen && isSizeValid ? 1 : 0.4,
+                      pointerEvents: isTemperatureChosen && isSizeValid ? 'auto' : 'none',
+                      transition: 'opacity .15s ease',
+                    }}
+                  >
                   {/* Selector opcional de Sabor de Helado para Milkshake */}
                   {isMilkshake && iceCreamFlavorOptions.length > 0 && (
                     <div style={{ marginBottom: 16 }}>
@@ -2032,17 +2210,11 @@ export default function CardProduct({
 
                   {/* Selector de Variedad / Sabor para otros productos de Cafetería (Cookies, Pastelería, etc.) */}
                   {cafeteriaProductOptions.length > 0 && (
-                    <div style={{ marginBottom: 14 }}>
+                    <div style={{ ...stepSectionStyle, marginBottom: 14 }}>
                       <span
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 700,
-                          color: '#1e293b',
-                          display: 'block',
-                          marginBottom: 6,
-                        }}
+                        style={{ ...stepTitleStyle, display: 'block', marginBottom: 6 }}
                       >
-                        {isSmoothie ? '🍓 Sabor del smoothie' : 'Sabor / Variedad'}{' '}
+                        {varietyStepNumber}. {isSmoothie ? 'Sabor del smoothie' : 'Sabor / variedad'}{' '}
                         <span style={{ color: '#e11d48' }}>*</span>
                       </span>
                       {cafeteriaProductOptions.length <= 24 ? (
@@ -2057,7 +2229,7 @@ export default function CardProduct({
                         >
                           {cafeteriaProductOptions.map((opt) => {
                             const isSelected = selectedVariety === opt.value;
-                            const optionAvailable = isProductOptionAvailable(stock, opt.value);
+                            const optionAvailable = isOptionAvailable();
                             return (
                               <button
                                 key={opt.value}
@@ -2065,7 +2237,7 @@ export default function CardProduct({
                                 disabled={!optionAvailable}
                                 onClick={() => optionAvailable && setSelectedVariety(opt.value)}
                                 style={{
-                                  padding: isSmoothie ? '10px 12px' : '6px 10px',
+                                  padding: isSmoothie ? '10px 28px 10px 12px' : '6px 26px 6px 10px',
                                   borderRadius: isSmoothie ? 10 : 8,
                                   border: '2px solid',
                                   borderColor: isSelected
@@ -2091,6 +2263,8 @@ export default function CardProduct({
                                   fontFamily: 'Inter, sans-serif',
                                   transition: 'all 0.15s ease',
                                   outline: 'none',
+                                  position: 'relative',
+                                  boxSizing: 'border-box',
                                   boxShadow: isSelected
                                     ? isSmoothie
                                       ? '0 2px 8px rgba(190, 24, 93, 0.22)'
@@ -2098,7 +2272,7 @@ export default function CardProduct({
                                     : 'none',
                                 }}
                               >
-                                {opt.label}{!optionAvailable ? ' · Agotado' : ''}
+                                {opt.label}{isSelected && <Check size={13} strokeWidth={3} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)' }} />}{!optionAvailable ? ' · Agotado' : ''}
                               </button>
                             );
                           })}
@@ -2107,7 +2281,7 @@ export default function CardProduct({
                         <SelectStyles
                           placeholder="Buscá o elegí la variedad..."
                           options={cafeteriaProductOptions.filter((option) =>
-                            isProductOptionAvailable(stock, option.value)
+                            isOptionAvailable()
                           )}
                           value={
                             selectedVariety
@@ -2124,97 +2298,31 @@ export default function CardProduct({
                     </div>
                   )}
 
-                  {/* Boolean: Agregar Canela (Exclusivo en Cappuccino, activado por defecto) */}
+                  {/* Paso de canela: exclusivo del cappuccino */}
                   {isCappuccino && supportsCinnamonOption && (
-                    <div style={{ marginBottom: 14 }}>
-                      <div
-                        onClick={() => setWithCinnamon((prev) => !prev)}
-                        title={withCinnamon ? 'Quitar canela' : 'Agregar canela'}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '9px 12px',
-                          borderRadius: 10,
-                          border: '1.5px solid',
-                          borderColor: withCinnamon ? '#b45309' : '#e2e8f0',
-                          background: withCinnamon ? '#fffbeb' : '#ffffff',
-                          cursor: 'pointer',
-                          userSelect: 'none',
-                          transition: 'all 0.15s ease',
-                          boxShadow: withCinnamon
-                            ? '0 2px 8px rgba(180, 83, 9, 0.15)'
-                            : '0 1px 2px rgba(0, 0, 0, 0.03)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                          <div
-                            style={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: 8,
-                              background: withCinnamon ? '#fef3c7' : '#f1f5f9',
-                              border: `1px solid ${withCinnamon ? '#fde68a' : '#e2e8f0'}`,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: withCinnamon ? '#b45309' : '#64748b',
-                              transition: 'all 0.15s ease',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Sparkles size={15} strokeWidth={2.4} />
-                          </div>
-                          <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            <span
-                              style={{
-                                fontSize: 13,
-                                fontWeight: 800,
-                                color: withCinnamon ? '#92400e' : '#1e293b',
-                                lineHeight: 1.2,
-                              }}
+                    <div style={{ ...stepSectionStyle, marginBottom: 14 }}>
+                      <div style={{ ...stepTitleStyle, marginBottom: 7 }}>
+                        {cinnamonStepNumber}. Preguntá si desea canela <span style={{ color: '#e11d48' }}>*</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                        {[
+                          { value: true, label: 'Sí, agregar', tone: '#b45309', bg: '#fffbeb', border: '#fde68a' },
+                          { value: false, label: 'No, sin canela', tone: '#475569', bg: '#f8fafc', border: '#e2e8f0' },
+                        ].map(({ value, label, tone, bg, border }) => {
+                          const selected = cinnamonChoiceMade && withCinnamon === value;
+                          return (
+                            <button
+                              key={String(value)}
+                              type="button"
+                              onClick={() => { setWithCinnamon(value); setCinnamonChoiceMade(true); }}
+                              style={{ minHeight: 42, borderRadius: 9, border: `2px solid ${selected ? tone : border}`, background: selected ? bg : '#fff', color: tone, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', fontFamily: 'Inter, sans-serif', boxShadow: selected ? `0 2px 8px ${tone}24` : 'none', position: 'relative', boxSizing: 'border-box' }}
                             >
-                              Agregar canela
-                            </span>
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: withCinnamon ? '#b45309' : '#64748b',
-                                lineHeight: 1.2,
-                              }}
-                            >
-                              {withCinnamon ? 'Con lluvia de canela (por defecto)' : 'Sin canela'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Switch Pill Toggle */}
-                        <div
-                          style={{
-                            width: 38,
-                            height: 22,
-                            borderRadius: 11,
-                            background: withCinnamon ? '#b45309' : '#cbd5e1',
-                            position: 'relative',
-                            transition: 'background 0.18s ease',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <div
-                            style={{
-                              width: 18,
-                              height: 18,
-                              borderRadius: '50%',
-                              background: '#ffffff',
-                              position: 'absolute',
-                              top: 2,
-                              left: withCinnamon ? 18 : 2,
-                              transition: 'left 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
-                              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.28)',
-                            }}
-                          />
-                        </div>
+                              {value && <Sparkles size={14} strokeWidth={2.4} style={{ marginRight: 5, verticalAlign: -2 }} />}
+                              {label}
+                              {selected && <Check size={14} strokeWidth={3} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)' }} />}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -2317,17 +2425,17 @@ export default function CardProduct({
 
                   {/* Extras Dinámicos (Colapsable) */}
                   {allowedCafeteriaExtras.length > 0 && (
-                    <div style={{ marginBottom: 18 }}>
+                    <div style={{ marginBottom: 6, order: 2 }}>
                       <div
                         onClick={() => setIsExtrasExpanded((prev) => !prev)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          background: isExtrasExpanded || selectedExtraIds.length > 0 ? '#fff5f7' : '#f8fafc',
-                          border: `1.5px solid ${isExtrasExpanded || selectedExtraIds.length > 0 ? '#fbcfe8' : '#e2e8f0'}`,
-                          borderRadius: 8,
+                          padding: '4px 0',
+                          background: 'transparent',
+                          border: 'none',
+                          borderRadius: 0,
                           cursor: 'pointer',
                           userSelect: 'none',
                           transition: 'all 0.15s ease',
@@ -2479,65 +2587,89 @@ export default function CardProduct({
                   )}
 
                   {/* Nombre en vaso (para cafés clásicos, fríos y smoothies, no para pastelería) */}
-                  {(isSmoothie || (category !== 'pasteleria' && category !== 'Pastelería')) && (
+                  {showsCupNameField && (
                     <div
                       style={{
-                        marginBottom: 18,
-                        padding: '14px',
-                        borderRadius: 12,
-                        border: '1px solid #e7caca',
-                        background: 'linear-gradient(135deg, #fff8f8 0%, #fff 100%)',
-                        boxShadow: '0 3px 10px rgba(120, 0, 0, 0.06)',
+                        order: 1,
+                        marginBottom: 14,
+                        ...stepSectionStyle,
+                        padding: '11px 12px',
                       }}
                     >
-                      <label
-                        htmlFor={`cup-name-${id}`}
+                      <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'space-between',
                           gap: 9,
                           marginBottom: 10,
-                          cursor: 'text',
                         }}
                       >
-                        <span
+                        <label
+                          htmlFor={`cup-name-${id}`}
+                          style={{ display: 'flex', alignItems: 'center', cursor: requiresCupName ? 'text' : 'default' }}
+                        >
+                          <span>
+                            <span style={stepTitleStyle}>
+                              {cupNameStepNumber}. Nombre en el vaso :)
+                            </span>
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          aria-pressed={requiresCupName}
+                          aria-label={requiresCupName ? 'Desactivar nombre en el vaso' : 'Activar nombre en el vaso'}
+                          title={requiresCupName ? 'Nombre en el vaso activado' : 'Nombre en el vaso desactivado'}
+                          onClick={() => {
+                            setRequiresCupName((current) => {
+                              const next = !current;
+                              if (!next) setVasoName('');
+                              return next;
+                            });
+                          }}
                           style={{
-                            width: 34,
-                            height: 34,
-                            display: 'grid',
-                            placeItems: 'center',
+                            width: 29,
+                            height: 17,
+                            padding: 2,
+                            border: 'none',
+                            borderRadius: 999,
+                            background: requiresCupName ? '#94a3b8' : '#e4e4e7',
+                            cursor: 'pointer',
                             flexShrink: 0,
-                            borderRadius: 10,
-                            background: '#780000',
-                            color: '#fff',
-                            boxShadow: '0 3px 8px rgba(120, 0, 0, 0.2)',
+                            transition: 'background 0.18s ease',
                           }}
                         >
-                          <CupSoda size={18} strokeWidth={2.2} />
-                        </span>
-                        <span style={{ display: 'grid', gap: 2 }}>
-                          <span style={{ fontSize: 13.5, fontWeight: 800, color: '#3f1010' }}>
-                            Nombre en el vaso
-                          </span>
-                          <span style={{ fontSize: 11.5, color: '#806b6b', fontWeight: 500 }}>
-                            Opcional · para identificar la bebida
-                          </span>
-                        </span>
-                      </label>
+                          <span
+                            style={{
+                              display: 'block',
+                              width: 13,
+                              height: 13,
+                              borderRadius: '50%',
+                              background: '#ffffff',
+                              boxShadow: '0 1px 1px rgba(0,0,0,0.12)',
+                              transform: requiresCupName ? 'translateX(12px)' : 'translateX(0)',
+                              transition: 'transform 0.18s ease',
+                            }}
+                          />
+                        </button>
+                      </div>
                       <input
                         id={`cup-name-${id}`}
                         type="text"
                         placeholder="Ej: Juan, Sofi..."
                         value={vasoName}
-                        onChange={(e) => setVasoName(e.target.value)}
+                        onChange={(e) => setVasoName(formatCupName(e.target.value))}
+                        disabled={!requiresCupName}
+                        required={requiresCupName}
                         style={{
                           width: '100%',
-                          height: 44,
-                          padding: '0 13px',
+                          height: 40,
+                          padding: '0 11px',
                           borderRadius: 9,
-                          border: '1.5px solid #d8b4b4',
-                          background: '#fff',
-                          color: '#1f2937',
+                          border: '1.5px solid #cbd5e1',
+                          background: requiresCupName ? '#fff' : '#f5f5f5',
+                          color: requiresCupName ? '#1f2937' : '#a1a1aa',
+                          opacity: requiresCupName ? 1 : 0.7,
                           fontSize: 14,
                           fontWeight: 600,
                           outline: 'none',
@@ -2546,11 +2678,11 @@ export default function CardProduct({
                           transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
                         }}
                         onFocus={(e) => {
-                          e.currentTarget.style.borderColor = '#780000';
-                          e.currentTarget.style.boxShadow = '0 0 0 3px rgba(120, 0, 0, 0.1)';
+                          e.currentTarget.style.borderColor = '#64748b';
+                          e.currentTarget.style.boxShadow = '0 0 0 3px rgba(100, 116, 139, 0.12)';
                         }}
                         onBlur={(e) => {
-                          e.currentTarget.style.borderColor = '#d8b4b4';
+                          e.currentTarget.style.borderColor = '#cbd5e1';
                           e.currentTarget.style.boxShadow = 'none';
                         }}
                       />
@@ -2560,8 +2692,9 @@ export default function CardProduct({
                   {/* Campo de Aclaración con Checkbox */}
                   <div
                     style={{
-                      marginTop: 18,
-                      paddingTop: 14,
+                      order: 3,
+                      marginTop: 6,
+                      paddingTop: 10,
                       borderTop: '1px solid #f1f5f9',
                     }}
                   >
@@ -2627,6 +2760,7 @@ export default function CardProduct({
                       />
                     )}
                   </div>
+                  </div>
                 </div>
 
                 {/* Botón Submit Cafetería */}
@@ -2642,31 +2776,42 @@ export default function CardProduct({
                     disabled={!isCafeteriaValid}
                     style={{
                       width: '100%',
-                      height: 40,
+                      height: 54,
                       padding: '8px 12px',
                       borderRadius: 9,
-                      background: isCafeteriaValid ? '#4d0012' : '#d4d4d8',
-                      color: isCafeteriaValid ? '#fff' : '#71717a',
-                      border: 'none',
-                      fontWeight: 'bold',
-                      fontSize: 14,
+                      background: isCafeteriaValid
+                        ? '#4d0012'
+                        : hasCafeteriaPrompt
+                          ? '#fff7f8'
+                          : '#d4d4d8',
+                      color: isCafeteriaValid ? '#fff' : hasCafeteriaPrompt ? '#7f1022' : '#71717a',
+                      border: hasCafeteriaPrompt ? '2px solid #e6a3ad' : 'none',
+                      fontWeight: 800,
+                      fontSize: 14.5,
                       cursor: isCafeteriaValid ? 'pointer' : 'not-allowed',
                       textAlign: 'center',
                       fontFamily: 'Inter, sans-serif',
                       transition: 'all 0.15s ease',
+                      animation: hasCafeteriaPrompt
+                        ? 'cafeteriaPromptBorder 1.25s ease-in-out infinite'
+                        : 'none',
                     }}
                   >
                     {isOutOfCupStock
                       ? 'Sin stock de vasos disponibles'
-                      : !isSizeValid && !isVarietyValid
-                        ? 'Elegí tamaño y variedad'
-                        : !isSizeValid
-                          ? 'Elegí el tamaño'
-                          : !isVarietyValid
-                            ? isSmoothie
-                              ? 'Elegí el sabor del smoothie'
-                              : 'Elegí el sabor / variedad'
-                            : `Agregar al pedido ($${totalPrice.toLocaleString('es-AR')})`}
+                      : !isTemperatureChosen
+                        ? 'Preguntá si la bebida es caliente o fría'
+                      : !isSizeValid
+                        ? 'Preguntá el tamaño del vaso'
+                      : !isVarietyValid
+                        ? isSmoothie
+                          ? 'Preguntá el sabor del smoothie'
+                          : 'Preguntá el sabor / variedad'
+                      : !isCinnamonChoiceValid
+                        ? 'Preguntá si desea canela'
+                      : !isCupNameValid
+                        ? 'Preguntá al cliente su nombre'
+                      : `Agregar al pedido ($${totalPrice.toLocaleString('es-AR')})`}
                   </button>
                 </div>
               </WindowProductStyled>
@@ -2687,9 +2832,9 @@ export default function CardProduct({
           style={{ position: 'relative', opacity: productAvailable ? 1 : 0.62 }}
           $isElectron={isElectron}
         >
-          {renderStockControl()}
           <div className="left">
             <span className="name">{isFrappe && !/frapp[eé]/i.test(name) ? `Frappe ${name?.trim()}` : name?.trim()}</span>
+            {temperatureBadge}
           </div>
         </CardProductStyled>
       ) : (
@@ -2699,9 +2844,9 @@ export default function CardProduct({
           style={{ position: 'relative', opacity: productAvailable ? 1 : 0.62 }}
           $isElectron={isElectron}
         >
-          {renderStockControl()}
           <div className="left">
             <span className="name">{isFrappe && !/frapp[eé]/i.test(name) ? `Frappe ${name?.trim()}` : name?.trim()}</span>
+            {temperatureBadge}
           </div>
         </CardProductStyled>
       )}
@@ -2787,7 +2932,7 @@ export default function CardProduct({
                         {getOptions().map((opt) => {
                           const label = typeof opt === 'string' ? opt : opt.label;
                           const count = flavorCounts[label] || 0;
-                          const optionAvailable = isProductOptionAvailable(stock, label);
+                          const optionAvailable = isOptionAvailable();
 
                           return (
                             <OptionBtn
@@ -2903,6 +3048,7 @@ export default function CardProduct({
                               borderRadius: 8,
                               border: '1.5px solid #e2e8f0',
                             }}
+                            title={`Atajos de teclado: 1 a ${maxSabores} para elegir la cantidad de sabores`}
                           >
                             <button
                               type="button"
@@ -2960,6 +3106,32 @@ export default function CardProduct({
                               <Plus size={13} strokeWidth={2.5} />
                             </button>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowFlavorShortcutInfo((visible) => !visible)}
+                            onMouseEnter={() => setIsFlavorShortcutInfoHovered(true)}
+                            onMouseLeave={() => setIsFlavorShortcutInfoHovered(false)}
+                            aria-label="Ver atajos de sabores"
+                            aria-expanded={showFlavorShortcutInfo || isFlavorShortcutInfoHovered}
+                            title="Atajos de sabores"
+                            style={{
+                              width: 25,
+                              height: 25,
+                              padding: 0,
+                              borderRadius: '50%',
+                              border: '1px solid #cbd5e1',
+                              background: showFlavorShortcutInfo || isFlavorShortcutInfoHovered ? '#fff1f3' : '#ffffff',
+                              color: showFlavorShortcutInfo || isFlavorShortcutInfoHovered ? '#8f0021' : '#64748b',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                              transition: 'all 0.15s ease',
+                            }}
+                          >
+                            <Info size={14} strokeWidth={2.5} />
+                          </button>
                         </div>
                       )}
                     </div>
@@ -2989,6 +3161,28 @@ export default function CardProduct({
                         <X size={15} strokeWidth={2.5} />
                       </button>
                     </div>
+                    {(showFlavorShortcutInfo || isFlavorShortcutInfoHovered) && category === 'Helado' && (
+                      <div
+                        role="status"
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% + 6px)',
+                          right: 12,
+                          zIndex: 8,
+                          width: 224,
+                          padding: '9px 10px',
+                          borderRadius: 10,
+                          background: '#3e000e',
+                          color: '#ffffff',
+                          boxShadow: '0 8px 20px rgba(15,23,42,.2)',
+                          fontSize: 11.5,
+                          fontWeight: 650,
+                          lineHeight: 1.38,
+                        }}
+                      >
+                        Atajos: presioná del <strong>1</strong> al <strong>{maxSabores}</strong> para elegir la cantidad de sabores. Funciona incluso dentro del selector.
+                      </div>
+                    )}
                   </Title>
                   <BodyScroll>
                     {loadingSabores && !hasFlavors ? (
@@ -3024,7 +3218,7 @@ export default function CardProduct({
                                         : null
                                 }
                                 onChange={(option) => field.onChange(option)}
-                                styles={selectStylesFix}
+                                styles={flavorSelectStyles}
                                 menuPortalTarget={document.body}
                                 menuPosition="fixed"
                                 menuShouldScrollIntoView={false}

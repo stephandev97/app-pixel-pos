@@ -16,6 +16,7 @@ import {
   toggleTestOrders,
 } from '../../redux/actions/actionsSlice';
 import { ButtonFinished, Container } from './OrderFinishedStyles';
+import PrintTicket58 from '../../components/print/PrintTicket58';
 
 const Transition = forwardRef(function Transition(props, ref) {
   return <Slide direction="up" ref={ref} {...props} />;
@@ -30,12 +31,28 @@ const OrderFinished = () => {
   const isSaving = status === 'loading';
 
   const [printStatus, setPrintStatus] = useState('idle');
+  const [printRequest, setPrintRequest] = useState(0);
   // 'idle' | 'printing' | 'success' | 'failed' | 'skipped'
+
+  const isDeliveryOrder = useMemo(() => {
+    const mode = String(lastOrder?.mode || '').trim().toLowerCase();
+    if (mode === 'delivery') return true;
+
+    const address = String(lastOrder?.direccion || '').trim().toLowerCase();
+    return Boolean(address) &&
+      address !== 'retiro' &&
+      !address.includes('take away') &&
+      !address.includes('local') &&
+      !address.includes('salon') &&
+      !address.includes('salón') &&
+      !address.includes('comer');
+  }, [lastOrder]);
 
   // Reset cuando cambia el modal / pedido
   useEffect(() => {
     if (!showFinished) {
       setPrintStatus('idle');
+      setPrintRequest(0);
       return;
     }
 
@@ -53,6 +70,12 @@ const OrderFinished = () => {
     dispatch(toggleHome(true));
     dispatch(toggleOrders(false));
     dispatch(toggleTestOrders(false));
+  };
+
+  const handlePrintAndClose = () => {
+    if (!canConfirm || !lastOrder) return;
+    setPrintStatus('printing');
+    setPrintRequest((request) => request + 1);
   };
 
   const message = isSaving
@@ -92,25 +115,36 @@ const OrderFinished = () => {
               >
                 Volver al inicio
               </ButtonFinished>
+              {isDeliveryOrder && (
+                <ButtonFinished
+                  onClick={handlePrintAndClose}
+                  disabled={!canConfirm || printStatus === 'printing'}
+                  style={{
+                    marginTop: 10,
+                    opacity: canConfirm && printStatus !== 'printing' ? 1 : 0.5,
+                    pointerEvents: canConfirm && printStatus !== 'printing' ? 'auto' : 'none',
+                  }}
+                >
+                  {printStatus === 'printing' ? 'Imprimiendo…' : 'Imprimir y cerrar'}
+                </ButtonFinished>
+              )}
             </>
           )}
         </div>
-        {/*
-        {showFinished && status === 'succeeded' && lastOrder && shouldPrint && (
+        {showFinished && status === 'succeeded' && lastOrder && isDeliveryOrder && (
           <PrintTicket58
             // clave para que no “remezcle” refs si cambia el pedido
             key={lastOrder?.id || lastOrder?.created || 'order'}
             order={lastOrder}
-            autoPrint={true}
+            autoPrint={false}
+            printRequest={printRequest}
             debugPreview={false}
             onAfterPrint={() => {
-              setPrinted(true);
               setPrintStatus('success');
-              dispatch(clearLastCreatedOrder());
+              handleClose();
             }}
             onError={(err) => {
               console.error('Error imprimiendo (dialog):', err);
-              setPrinted(true);
               setPrintStatus('failed');
               // no bloqueamos el flujo
               alert(
@@ -121,7 +155,6 @@ const OrderFinished = () => {
             }}
           />
         )}
-        */}
       </Container>
     </Dialog>
   );

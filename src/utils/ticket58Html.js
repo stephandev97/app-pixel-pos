@@ -41,20 +41,35 @@ export function ticket58Html(ticketData, opts = {}) {
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
 
+  const withIceCreamContainerLabel = (name) => {
+    const rawName = String(name || '').trim();
+    const normalized = rawName.toLowerCase().replace(/\s+/g, ' ');
+    if (!rawName || /\((?:cuarto|medio|kilo)\)/i.test(rawName)) return rawName;
+    if (/\b1\s*\/\s*4(?:\s*kg)?\b/.test(normalized) || normalized.includes('cuarto')) {
+      return `${rawName} (cuarto)`;
+    }
+    if (/\b1\s*\/\s*2(?:\s*kg)?\b/.test(normalized) || normalized.includes('medio')) {
+      return `${rawName} (medio)`;
+    }
+    if (/\b1\s*(?:kg|kilo)\b/.test(normalized)) return `${rawName} (kilo)`;
+    return rawName;
+  };
+
   // logoDataUrl: "data:image/png;base64,...."
   const logoDataUrl = opts?.logoDataUrl ? String(opts.logoDataUrl) : '';
 
   const itemsHtml = items
     .map((it) => {
       const cantidad = Number(it?.quantity ?? it?.qty ?? 1);
-      const nombre = esc(it?.name || it?.title || it?.label || '');
+      const nombre = withIceCreamContainerLabel(it?.name || it?.title || it?.label || '');
+      const itemNameFontSize = nombre.length > 20 ? '2.8mm' : nombre.length > 16 ? '3.1mm' : '3.4mm';
       const sabores = Array.isArray(it?.sabores) ? it.sabores.filter(Boolean) : [];
 
       return `
         <div style="margin-bottom:1mm">
-          <div style="display:flex; font-size:3.4mm">
+          <div style="display:flex; font-size:3.4mm; align-items:baseline">
             <span style="width:6mm">${cantidad}</span>
-            <span style="flex:1; text-align:left">${nombre}</span>
+            <span style="flex:1; min-width:0; text-align:left; white-space:nowrap; font-size:${itemNameFontSize}; letter-spacing:-0.03em">${esc(nombre)}</span>
           </div>
           ${
             sabores.length
@@ -103,10 +118,10 @@ export function ticket58Html(ticketData, opts = {}) {
     }
     html, body { margin:0; padding:0; background:#fff; }
 
-    /* el ticket real en Orders es 40mm, no 58mm */
+    /* La impresora del POS está configurada para 48 mm útiles. */
     .ticket {
-      width: 40mm;
-      max-width: 40mm;
+      width: 48mm;
+      max-width: 48mm;
       box-sizing: border-box;
       margin: 0;
       padding: 0;

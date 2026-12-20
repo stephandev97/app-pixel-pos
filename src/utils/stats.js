@@ -200,6 +200,7 @@ export async function rebuildDailyStatsFromOrders(day) {
   const orders = await pb.collection('orders').getFullList({
     filter: `businessDate = "${day}" && status = "active"`, // usá un "status" en vez de borrar duro, si podés
     perPage: 200,
+    fields: 'total,payments,items',
   });
 
   let revenue = 0,
@@ -652,12 +653,18 @@ export function detectFulfillment(direccion, checkFlag = null) {
   const raw = String(direccion ?? '').trim();
   const s = raw.toLowerCase();
 
-  const isLocalCheck =
-    s.includes('local') ||
-    s.includes('salon') ||
-    s.includes('salón') ||
-    s.includes('comer') ||
-    s.includes('mesa');
+  // Solo reconocer los valores explícitos de la UI. Buscar estas palabras
+  // dentro de una dirección real provoca falsos "comer en el local".
+  const isLocalCheck = [
+    'local',
+    'salon',
+    'salón',
+    'comer',
+    'comer en el local',
+    'comer acá',
+    'comer aca',
+    'mesa',
+  ].includes(s);
 
   // Si ya traés el flag desde tu UI:
   if (checkFlag === true) return { mode: isLocalCheck ? 'local' : 'retiro', address: null };
@@ -693,7 +700,7 @@ export function detectFulfillment(direccion, checkFlag = null) {
     'pasa',
     'voy',
   ];
-  const isPickup = pickupKeywords.some((k) => s === k || s.startsWith(k) || s.includes(k));
+  const isPickup = pickupKeywords.some((k) => s === k);
 
   if (!raw || isPickup || isLocalCheck) {
     return { mode: isLocalCheck ? 'local' : 'retiro', address: null };

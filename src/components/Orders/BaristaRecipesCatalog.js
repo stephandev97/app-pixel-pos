@@ -38,7 +38,7 @@ const SMOOTHIE_FLAVORS = [
 const CATEGORIES = [
   { id: 'clasico', label: '☕ Cafetería', icon: Coffee },
   { id: 'frappe', label: '🍧 Frappés', icon: Sparkles },
-  { id: 'smoothie', label: '🍓 Smoothies', icon: Sparkles },
+  { id: 'smoothie', label: '🍓 Smoothies / Milkshakes', icon: Sparkles },
   { id: 'frio', label: '🧊 Fríos / Iced', icon: Snowflake },
 ];
 
@@ -171,6 +171,13 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
     }
     return false;
   }, [isAdmin, isTestMode]);
+  const canResetToAI = useMemo(() => {
+    if (process.env.NODE_ENV === 'development' || Boolean(isTestMode)) return true;
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('is_dev_mode') === 'true' || localStorage.getItem('dev_mode') === 'true';
+    }
+    return false;
+  }, [isTestMode]);
 
   // Estado para el modal de receta y modo edición
   const [modalDrinkKey, setModalDrinkKey] = useState(null);
@@ -199,20 +206,43 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
   useEffect(() => {
     if (cafeteriaProducts && cafeteriaProducts.length > 0) return;
     let cancelled = false;
+    let unsubscribe;
+
+    const cacheProducts = (products) => {
+      try {
+        localStorage.setItem('pb_cafeteria_products_v1', JSON.stringify(products));
+      } catch {}
+    };
+
     pb.collection('products_cafeteria')
       .getFullList({ sort: 'name' })
       .then((list) => {
         if (!cancelled && Array.isArray(list)) {
           setInternalProducts(list);
-          try {
-            localStorage.setItem('pb_cafeteria_products_v1', JSON.stringify(list));
-          } catch {}
+          cacheProducts(list);
         }
       })
       .catch((err) => console.log('PB cafeteria products fallback load:', err));
 
+    pb.collection('products_cafeteria')
+      .subscribe('*', ({ action, record }) => {
+        if (cancelled || !record) return;
+        setInternalProducts((current) => {
+          const withoutRecord = current.filter((product) => product.id !== record.id);
+          const next = action === 'delete' ? withoutRecord : [...withoutRecord, record];
+          cacheProducts(next);
+          return next;
+        });
+      })
+      .then((stop) => {
+        if (cancelled) stop();
+        else unsubscribe = stop;
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
   }, [cafeteriaProducts]);
 
@@ -225,7 +255,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
 
     Object.entries(MASTER_RECIPES).forEach(([key, data]) => {
       let cat = data.category || 'clasico';
-      if (key.includes('smoothie')) cat = 'smoothie';
+      if (key.includes('smoothie') || key === 'milkshake') cat = 'smoothie';
       else if (data.isFrappe) cat = 'frappe';
       else if (data.isCold) cat = 'frio';
       else if (cat === 'caliente') cat = 'clasico';
@@ -234,11 +264,15 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
       let availableSizes = [];
 
       if (key.includes('smoothie')) {
-        availableSizes = ['12oz'];
+        availableSizes = ['12oz', '16oz'];
       } else if (key === 'espresso') {
         availableSizes = ['8oz'];
       } else if (key === 'flat white') {
         availableSizes = ['8oz', '12oz'];
+      } else if (key === 'mocca' || key === 'mocca blanco') {
+        // El recetario tÃ©cnico define las tres medidas aunque PocketBase no
+        // tenga precio o receta cargada para alguna de ellas todavÃ­a.
+        availableSizes = ['8oz', '12oz', '16oz'];
       } else if (data.isFrappe) {
         // Frappés en Pixel únicamente se sirven en 12oz y 16oz (vaso domo)
         availableSizes = ['12oz', '16oz'];
@@ -358,13 +392,13 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
 
     const dummyItem = {
       name: activeItem.name,
-      size: activeItem.isSmoothie ? '12oz' : modalSize,
+      size: modalSize,
       sabor: activeItem.isSmoothie ? modalSmoothieFlavor : undefined,
       flavor: activeItem.isSmoothie ? modalSmoothieFlavor : undefined,
       isCold: activeItem.isCold,
-      sinCafe: modalSinCafe,
-      isSinCafe: modalSinCafe,
-      withoutCoffee: modalSinCafe,
+      sinCafe: activeItem.isSmoothie ? false : modalSinCafe,
+      isSinCafe: activeItem.isSmoothie ? false : modalSinCafe,
+      withoutCoffee: activeItem.isSmoothie ? false : modalSinCafe,
     };
 
     const rec = getBaristaRecipe(dummyItem, effectiveCafeteriaProducts);
@@ -427,7 +461,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
             </div>
           </div>
 
-          {isDev && (
+          {canResetToAI && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               <span
                 style={{
@@ -727,43 +761,6 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                     flexShrink: 0,
                   }}
                 >
-                  {isDev && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenDrink(item, true);
-                      }}
-                      style={{
-                        background: hasAnyCustomBaristaRecipeForDrink(item.baseKey || item.key)
-                          ? '#fef3c7'
-                          : '#f4f4f5',
-                        border: hasAnyCustomBaristaRecipeForDrink(item.baseKey || item.key)
-                          ? '1px solid #fde68a'
-                          : '1px solid #e4e4e7',
-                        color: hasAnyCustomBaristaRecipeForDrink(item.baseKey || item.key)
-                          ? '#b45309'
-                          : '#52525b',
-                        padding: '2px 5px',
-                        borderRadius: 5,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 2,
-                        fontSize: '0.67rem',
-                        fontWeight: 700,
-                        transition: 'all 0.12s ease',
-                      }}
-                      title="Editar receta (Dev)"
-                    >
-                      <Edit2 size={10} strokeWidth={2.4} />
-                      <span>
-                        {hasAnyCustomBaristaRecipeForDrink(item.baseKey || item.key)
-                          ? '✏️ Editada'
-                          : 'Editar'}
-                      </span>
-                    </button>
-                  )}
                   <div
                     style={{
                       fontSize: '0.72rem',
@@ -844,6 +841,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                     recipeData={modalRecipeData}
                     onClose={() => setIsEditingRecipe(false)}
                     onSelectSize={(sz) => setModalSize(sz)}
+                    isDev={canResetToAI}
                   />
                 ) : (
                   <>
@@ -941,7 +939,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                    {isDev && modalRecipeData.isCustom && (
+                    {canResetToAI && modalRecipeData.isCustom && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1001,7 +999,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                         title="Editar receta (Dev Mode)"
                       >
                         <Edit2 size={12} strokeWidth={2.4} />
-                        <span>{modalRecipeData.isCustom ? '✏️ Editada' : 'Editar'}</span>
+                        <span>{modalRecipeData.isCustom ? 'Editada' : 'Editar'}</span>
                       </button>
                     )}
 
@@ -1069,7 +1067,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {modalRecipeData.availableSizes[0]} (Única medida)
+                        {modalRecipeData.availableSizes[0]}
                       </span>
                     ) : (
                       <div
@@ -1109,7 +1107,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                     )}
 
                     {/* Selector Con Café / Sin Café para Frappés */}
-                    {modalRecipeData.isFrappe && (
+                    {modalRecipeData.isFrappe && !modalRecipeData.isSmoothie && (
                       <div
                         style={{
                           display: 'flex',
@@ -1229,7 +1227,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                 )}
 
                 {/* Dosificación de Pumps para Smoothie */}
-                {isModalSmoothie && (
+                {false && isModalSmoothie && (
                   <div
                     style={{
                       padding: '8px 18px',
@@ -1483,7 +1481,7 @@ export default function BaristaRecipesCatalog({ cafeteriaProducts = [] }) {
                           <span>Editar receta</span>
                         </button>
 
-                        {modalRecipeData.isCustom && (
+                        {canResetToAI && modalRecipeData.isCustom && (
                           <button
                             type="button"
                             onClick={() => {

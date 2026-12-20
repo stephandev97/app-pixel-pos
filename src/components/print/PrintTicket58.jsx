@@ -6,7 +6,24 @@ import { useReactToPrint } from 'react-to-print';
 import { Print, TotalPrint } from '../../pages/Orders/OrdersStyles'; // ajustá este path según tu proyecto :contentReference[oaicite:2]{index=2}
 import { logoBase64 as logo } from '../../utils/logoBase64';
 import { formatPrice } from '../../utils/formatPrice';
+import { markOrderPrinted } from '../../utils/orderPrintStatus';
 import { getCleanItemNote, getSmoothieFlavor, getFormattedDrinkName, getCleanSizeLabel, getSizeBadgeInfo } from '../Orders/baristaRecipesData';
+
+const getIceCreamContainerLabel = (name) => {
+  const rawName = String(name || '').trim();
+  const normalized = rawName.toLowerCase().replace(/\s+/g, ' ');
+  if (!rawName || /\((?:cuarto|medio|kilo)\)/i.test(rawName)) return rawName;
+
+  if (/\b1\s*\/\s*4(?:\s*kg)?\b/.test(normalized) || normalized.includes('cuarto')) {
+    return `${rawName} (cuarto)`;
+  }
+  if (/\b1\s*\/\s*2(?:\s*kg)?\b/.test(normalized) || normalized.includes('medio')) {
+    return `${rawName} (medio)`;
+  }
+  if (/\b1\s*(?:kg|kilo)\b/.test(normalized)) return `${rawName} (kilo)`;
+
+  return rawName;
+};
 
 /**
  * Props:
@@ -19,12 +36,14 @@ import { getCleanItemNote, getSmoothieFlavor, getFormattedDrinkName, getCleanSiz
 export default function PrintTicket58({
   order,
   autoPrint = true,
+  printRequest = 0,
   onAfterPrint,
   onError,
   debugPreview = false,
 }) {
   const contentRef = useRef(null);
   const [printedOnce, setPrintedOnce] = useState(false);
+  const lastManualPrintRequestRef = useRef(0);
 
   const direccion = order?.direccion || 'Retiro';
   const total = Number(order?.total || 0);
@@ -106,7 +125,7 @@ export default function PrintTicket58({
           : pagoParsed;
 
   const pageStyle = `
-    @page { size: 58mm auto; margin: 0; }
+    @page { size: 48mm auto; margin: 0; }
     @media print {
       html, body { margin: 0 !important; padding: 0 !important; }
       * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -114,6 +133,13 @@ export default function PrintTicket58({
   `;
 
   const [isPrinting, setIsPrinting] = useState(false);
+
+  const completePrint = () => {
+    markOrderPrinted(order?.id);
+    setIsPrinting(false);
+    setPrintedOnce(true);
+    onAfterPrint?.();
+  };
 
   const reactToPrintFn = useReactToPrint({
     contentRef,
@@ -146,23 +172,43 @@ export default function PrintTicket58({
       // 3) Forzar un frame de layout
       await new Promise((r) => requestAnimationFrame(r));
     },
-    onAfterPrint: () => {
+    onAfterPrint: completePrint,
+    onPrintError: (location, error) => {
       setIsPrinting(false);
-    },
-    onPrintError: () => {
-      setIsPrinting(false);
+      onError?.(error || new Error(`No se pudo imprimir el ticket (${location || 'desconocido'}).`));
     },
   });
 
   // Auto print 1 sola vez cuando monta
   useEffect(() => {
-    if (!autoPrint) return;
-    if (printedOnce) return;
+    if (!autoPrint && !printRequest) return;
+    if (autoPrint && printedOnce) return;
     if (!order) return;
+
+    if (!autoPrint && lastManualPrintRequestRef.current === printRequest) return;
 
     // micro-delay para asegurar que el ref está listo
     const t = setTimeout(() => {
+      if (!autoPrint) lastManualPrintRequestRef.current = printRequest;
       try {
+        const root = contentRef.current;
+        if (window.electron?.ipcRenderer && root) {
+          const styles = Array.from(document.querySelectorAll('style'))
+            .map((style) => style.outerHTML)
+            .join('\n');
+          const html = `<!DOCTYPE html><html><head>${styles}<style>@page { size: 48mm auto; margin: 0; } html, body { width: 48mm; margin: 0; padding: 0; background: white; } * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head><body>${root.outerHTML}</body></html>`;
+          setIsPrinting(true);
+          setPrintedOnce(true);
+          window.electron.ipcRenderer
+            .invoke('print-ticket', html)
+            .then(completePrint)
+            .catch((error) => {
+              setIsPrinting(false);
+              setPrintedOnce(false);
+              onError?.(error);
+            });
+          return;
+        }
         reactToPrintFn?.();
       } catch (e) {
         onError?.(e);
@@ -170,7 +216,7 @@ export default function PrintTicket58({
     }, 120);
 
     return () => clearTimeout(t);
-  }, [autoPrint, printedOnce, order, reactToPrintFn, onError]);
+  }, [autoPrint, printRequest, printedOnce, order, reactToPrintFn, onError]);
 
   const Ticket58 = React.forwardRef(function Ticket58Inner(
     { direccion, itemsNorm, total, pago, ef, mp, db, totalPagado, logo },
@@ -181,8 +227,8 @@ export default function PrintTicket58({
         ref={ref}
         className="ticket58"
         style={{
-          width: '40mm',
-          maxWidth: '40mm',
+          width: '48mm',
+          maxWidth: '48mm',
           boxSizing: 'border-box',
           margin: 0,
           padding: 0,
@@ -235,12 +281,25 @@ export default function PrintTicket58({
             const cantidad = Number(it?.quantity ?? it?.qty ?? 1);
             const rawNombre = it?.name || it?.title || it?.label || '';
             const nombre = getFormattedDrinkName(it) || rawNombre;
+            const ticketNombre = getIceCreamContainerLabel(nombre);
+            const itemNameFontSize = ticketNombre.length > 20 ? '2.8mm' : ticketNombre.length > 16 ? '3.1mm' : '3.5mm';
             const sabores = formatFlavorPortions(it?.sabores);
             return (
               <div key={idx} style={{ marginBottom: '1mm' }}>
-                <div style={{ display: 'flex', fontSize: '3.5mm' }}>
+                <div style={{ display: 'flex', fontSize: '3.5mm', alignItems: 'baseline' }}>
                   <span style={{ width: '6mm' }}>{cantidad}</span>
-                  <span style={{ flex: 1, textAlign: 'left' }}>{nombre}</span>
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: 'left',
+                      whiteSpace: 'nowrap',
+                      fontSize: itemNameFontSize,
+                      letterSpacing: '-0.03em',
+                    }}
+                  >
+                    {ticketNombre}
+                  </span>
                 </div>
                 {/* Sabores de otros productos (helados, etc., excepto smoothies y cookies) */}
                 {(() => {

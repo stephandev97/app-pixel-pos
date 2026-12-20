@@ -9,7 +9,7 @@ export const TopNav = styled.header`
   left: 0;
   right: 0;
   height: ${NAV_H}px;
-  background: #fff;
+  background: linear-gradient(105deg, #ffffff 0%, #fffafb 55%, #fff5f7 100%);
   border-bottom: 1px solid #eef0f2;
   display: flex;
   align-items: center;
@@ -106,15 +106,17 @@ export const CartBar = styled.div`
   height: ${CART_H}px;
   background: #fff;
   font-family: 'Inter', sans-serif;
-  border-top: 1px solid #e7ebef;
+  border-top: 1px solid #f1dbe1;
   border-top-left-radius: 20px;
   border-top-right-radius: 20px;
-  box-shadow: 0 -10px 32px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 -12px 34px rgba(15, 23, 42, 0.1), 0 -1px 0 rgba(77, 0, 18, 0.04);
   z-index: 200;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
+  padding: 0 28px;
+  gap: 16px;
+  backdrop-filter: blur(12px);
   transition:
     transform 0.35s cubic-bezier(0.16, 1, 0.3, 1),
     opacity 0.25s ease;
@@ -140,8 +142,13 @@ export const CartBar = styled.div`
   @media (max-width: 767px) {
     left: 0;
     border-radius: 18px 18px 0 0;
-    padding: 0 16px;
+    padding: 0 14px;
     height: 80px;
+    gap: 8px;
+  }
+
+  @media (max-width: 420px) {
+    padding: 0 10px;
   }
 `;
 
@@ -164,7 +171,8 @@ export const TotalBlock = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 1.65rem;
+  font-size: 1.48rem;
+  line-height: 1;
   transition: transform 0.15s ease;
 
   @media (max-width: 600px) {
@@ -188,17 +196,19 @@ export const CheckoutBtn = styled.button`
   cursor: pointer;
   background: linear-gradient(135deg, #5c0016 0%, #3e000e 100%);
   color: #fff;
-  height: 66px;
-  padding: 0 46px;
-  border-radius: 999px;
+  height: 64px;
+  min-width: 210px;
+  padding: 0 30px;
+  border-radius: 21px;
   font-weight: 800;
-  font-size: 1.45rem;
-  letter-spacing: 0.3px;
+  font-size: 1.12rem;
+  letter-spacing: 0.01em;
+  gap: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: 'Inter', sans-serif;
-  box-shadow: 0 6px 22px rgba(77, 0, 18, 0.38);
+  box-shadow: 0 7px 18px rgba(77, 0, 18, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   transition:
     transform 0.15s ease,
     background 0.2s ease,
@@ -206,8 +216,19 @@ export const CheckoutBtn = styled.button`
 
   @media (max-width: 767px) {
     height: 56px;
-    padding: 0 26px;
-    font-size: 1.2rem;
+    min-width: 176px;
+    padding: 0 20px;
+    border-radius: 19px;
+    font-size: 1rem;
+    gap: 6px;
+  }
+
+  @media (max-width: 420px) {
+    height: 52px;
+    min-width: 154px;
+    padding: 0 15px;
+    border-radius: 18px;
+    font-size: 0.9rem;
   }
 
   ${(p) =>
@@ -218,7 +239,7 @@ export const CheckoutBtn = styled.button`
 
   &:hover {
     background: linear-gradient(135deg, #74001c 0%, #4d0012 100%);
-    transform: translateY(-2px) scale(1.02);
+    transform: translateY(-2px);
     box-shadow: 0 8px 28px rgba(77, 0, 18, 0.48);
   }
   &:active {
@@ -231,10 +252,11 @@ export const CartCount = styled.div`
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: #4d0012;
+  background: linear-gradient(145deg, #6d001a, #3e000e);
   color: #fff;
   font-weight: 800;
-  font-size: 1.05rem;
+  font-size: 1rem;
+  box-shadow: 0 4px 10px rgba(77, 0, 18, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -280,6 +302,12 @@ export const ClearBtn = styled.button`
     width: 42px;
     height: 42px;
     font-size: 1.1rem;
+  }
+
+  @media (max-width: 420px) {
+    width: 36px;
+    height: 36px;
+    font-size: 1rem;
   }
 
   &:hover {

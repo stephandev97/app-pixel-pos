@@ -12,7 +12,7 @@ const Ticket58 = React.forwardRef(
       <div
         ref={ref}
         style={{
-          width: '40mm',
+          width: '48mm',
           padding: '1mm',
           lineHeight: 1.25,
           fontSize: '3.2mm',

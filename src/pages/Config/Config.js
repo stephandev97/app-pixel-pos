@@ -35,6 +35,9 @@ import {
   toggleSectionProducts,
   toggleTabCafeteria,
   toggleTestMode,
+  toggleRequireDeliveryAssignment,
+  toggleAddressAutocomplete,
+  toggleShowAppOrders,
   toggleCupSizeStock,
   toggleExtraStock,
 } from '../../redux/actions/actionsSlice';
@@ -207,8 +210,11 @@ const Config = () => {
     showSectionNotes = true,
     showSectionTvSabores = true,
     showSectionCafeCosts = false,
-    showTabCafeteria = false,
+    showTabCafeteria = true,
     isTestMode = false,
+    requireDeliveryAssignment = false,
+    addressAutocompleteEnabled = false,
+    showAppOrders = true,
     cupSizesStock = DEFAULT_CUP_SIZES_STOCK,
     extrasStock = DEFAULT_EXTRAS_STOCK,
     hiddenProducts = {},
@@ -940,6 +946,51 @@ const Config = () => {
                 Probar Sonido
               </button>
               <SwitchToggle $checked={baristaSound}>
+                <div className="thumb" />
+              </SwitchToggle>
+            </div>
+          </ButtonPage>
+
+          <ButtonPage onClick={() => dispatch(toggleRequireDeliveryAssignment())}>
+            <IconButton>
+              <ClipboardList size={16} />
+            </IconButton>
+            <a>Asignar repartidor al enviar delivery</a>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: '0.76rem', color: requireDeliveryAssignment ? '#16a34a' : '#94a3b8', fontWeight: 700 }}>
+                {requireDeliveryAssignment ? 'Activo' : 'Desactivado'}
+              </span>
+              <SwitchToggle $checked={requireDeliveryAssignment}>
+                <div className="thumb" />
+              </SwitchToggle>
+            </div>
+          </ButtonPage>
+
+          <ButtonPage onClick={() => dispatch(toggleAddressAutocomplete())}>
+            <IconButton>
+              <Search size={16} />
+            </IconButton>
+            <a>Autocompletar dirección de envío</a>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: '0.76rem', color: addressAutocompleteEnabled ? '#16a34a' : '#94a3b8', fontWeight: 700 }}>
+                {addressAutocompleteEnabled ? 'Automático' : 'Manual'}
+              </span>
+              <SwitchToggle $checked={addressAutocompleteEnabled}>
+                <div className="thumb" />
+              </SwitchToggle>
+            </div>
+          </ButtonPage>
+
+          <ButtonPage onClick={() => dispatch(toggleShowAppOrders())}>
+            <IconButton>
+              <EyeOff size={16} />
+            </IconButton>
+            <a>Mostrar pedidos de la app</a>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: '0.76rem', color: showAppOrders ? '#16a34a' : '#94a3b8', fontWeight: 700 }}>
+                {showAppOrders ? 'Mostrando App y POS' : 'Solo POS'}
+              </span>
+              <SwitchToggle $checked={showAppOrders}>
                 <div className="thumb" />
               </SwitchToggle>
             </div>

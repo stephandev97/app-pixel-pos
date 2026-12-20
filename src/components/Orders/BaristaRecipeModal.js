@@ -13,7 +13,13 @@ import {
 } from './baristaRecipesData';
 import BaristaRecipeEditor from './BaristaRecipeEditor';
 
-export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectSize, cafeteriaProducts = [] }) {
+export default function BaristaRecipeModal({
+  recipeModalData,
+  onClose,
+  onSelectSize,
+  cafeteriaProducts = [],
+  allowEditing = false,
+}) {
   const [isEditingRecipe, setIsEditingRecipe] = useState(false);
   const [recipeVersion, setRecipeVersion] = useState(0);
 
@@ -32,12 +38,25 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
     }
     return false;
   }, [isAdmin, isTestMode]);
+  // Restablecer elimina la receta operativa personalizada. En producción no
+  // debe aparecer por el solo hecho de que el usuario tenga rol de admin.
+  const canResetToAI = useMemo(() => {
+    if (process.env.NODE_ENV === 'development' || Boolean(isTestMode)) return true;
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('is_dev_mode') === 'true' || localStorage.getItem('dev_mode') === 'true';
+    }
+    return false;
+  }, [isTestMode]);
 
   useEffect(() => {
     const handler = () => setRecipeVersion((v) => v + 1);
     window.addEventListener('barista-recipes-updated', handler);
     return () => window.removeEventListener('barista-recipes-updated', handler);
   }, []);
+
+  useEffect(() => {
+    if (!allowEditing) setIsEditingRecipe(false);
+  }, [allowEditing]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -167,6 +186,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
           <BaristaRecipeEditor
             recipeData={activeData}
             onClose={() => setIsEditingRecipe(false)}
+            isDev={canResetToAI}
           />
         ) : (
           <>
@@ -254,7 +274,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {isDev && activeData.isCustom && (
+            {allowEditing && canResetToAI && activeData.isCustom && (
               <button
                 type="button"
                 onClick={() => {
@@ -291,7 +311,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
               </button>
             )}
 
-            {isDev && (
+            {allowEditing && isDev && (
               <button
                 type="button"
                 onClick={() => setIsEditingRecipe(true)}
@@ -311,10 +331,10 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
                   gap: 5,
                   transition: 'all 0.12s ease',
                 }}
-                title="Editar receta (Dev Mode)"
+                title="Editar receta"
               >
                 <Edit2 size={12} strokeWidth={2.4} />
-                <span>{activeData.isCustom ? '✏️ Editada' : 'Editar'}</span>
+                <span>{activeData.isCustom ? 'Editada' : 'Editar'}</span>
               </button>
             )}
 
@@ -367,7 +387,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#52525b', flexWrap: 'wrap' }}>
             <span style={{ fontWeight: 600 }}>Medida:</span>
             {(() => {
-              const effectiveSize = isSmoothie ? '12oz' : (activeSize || '');
+              const effectiveSize = activeSize || (isSmoothie ? '12oz' : '');
               const sizeBadge = getSizeBadgeInfo(effectiveSize);
               if (!sizeBadge) {
                 return (
@@ -382,7 +402,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
                       letterSpacing: '0.02em',
                     }}
                   >
-                    {isSmoothie ? '12oz' : getCleanSizeLabel(activeSize) || activeSize}
+                    {getCleanSizeLabel(effectiveSize) || effectiveSize}
                   </span>
                 );
               }
@@ -506,7 +526,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
         )}
 
         {/* Nota de Dosificación y Sabor para Smoothie */}
-        {isSmoothie && (
+        {false && isSmoothie && (
           <div
             style={{
               padding: '8px 20px',
@@ -799,7 +819,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
           }}
         >
           <div>
-            {isDev && (
+            {allowEditing && isDev && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -823,7 +843,7 @@ export default function BaristaRecipeModal({ recipeModalData, onClose, onSelectS
                   <span>Editar receta</span>
                 </button>
 
-                {activeData.isCustom && (
+                {allowEditing && canResetToAI && activeData.isCustom && (
                   <button
                     type="button"
                     onClick={() => {

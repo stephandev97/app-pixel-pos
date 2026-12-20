@@ -26,7 +26,7 @@ import TimerOutlinedIcon from '@mui/icons-material/TimerOutlined';
 import logoPixel from '../../assets/logoprint.png';
 import { pb } from '../../lib/pb';
 import { isScheduledOpen, isWaitingSchedule } from '../../utils/scheduledOrders';
-import { getOrdersCollectionName } from '../../lib/ordersCollection';
+import { getOrdersCollectionName, ORDERS_COLLECTION } from '../../lib/ordersCollection';
 import {
   addTestOrder,
   clearTestOrders,
@@ -98,49 +98,79 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
   const { orders, testOrders = [], pagination, status } = useSelector((s) => s.orders);
   const isAdmin = useSelector((s) => s.actions?.isAdmin);
   const isTestMode = useSelector((s) => s.actions?.isTestMode);
+  const showAppOrders = useSelector((s) => s.actions?.showAppOrders === true);
   const [scheduledRecords, setScheduledRecords] = useState([]);
   const [scheduleError, setScheduleError] = useState('');
   const [scheduleNow, setScheduleNow] = useState(Date.now());
   useEffect(() => {
     let active = true;
     let refreshingSchedule = false;
-    const collection = isTestOrders || isTestMode ? 'orders_test' : getOrdersCollectionName();
+    // La pantalla Barista siempre debe consultar los pedidos reales compartidos.
+    // El Modo Prueba es local a cada equipo y no puede aislar al KDS del resto.
+    const collection = isBarista
+      ? ORDERS_COLLECTION
+      : isTestOrders || isTestMode
+        ? 'orders_test'
+        : getOrdersCollectionName();
     setScheduledRecords([]);
     const refresh = async () => {
       if (!active || refreshingSchedule || document.visibilityState !== 'visible') return;
       refreshingSchedule = true;
       try {
+        // Sólo descargamos pedidos con programación. Antes esta consulta usaba
+        // getFullList sin filtro y transfería todo el historial de la colección.
+        const scheduleFilter = showAppOrders
+          ? 'scheduledStart != ""'
+          : 'scheduledStart != "" && source != "app"';
         const records = await pb.collection(collection).getFullList({
-          filter: 'scheduledStart != "" && progress != "delivered" && progress != "pickedup" && entregado = ""',
-          sort: 'scheduledStart', requestKey: null,
+          filter: scheduleFilter,
+          sort: 'scheduledStart',
+          requestKey: 'orders_scheduled',
         });
+        const scheduled = records
+          .filter(isScheduledOpen)
+          .sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)));
         if (active) {
-          records.forEach((record) => dispatch(upsertOrder(record)));
-          setScheduledRecords(records); setScheduleError(''); setScheduleNow(Date.now());
+          scheduled.forEach((record) => dispatch(upsertOrder(record)));
+          setScheduledRecords(scheduled); setScheduleError(''); setScheduleNow(Date.now());
         }
-      } catch (error) { if (active) setScheduleError('No se pudieron actualizar los pedidos programados.'); }
+      } catch (error) {
+        // No bloquear ni ensuciar Barista/Orders por la sincronización auxiliar:
+        // la carga principal de pedidos continúa y se vuelve a intentar al reconectar.
+        console.warn('[orders] No se pudieron sincronizar los pedidos programados.', error);
+        if (active) setScheduleError('');
+      }
       finally { refreshingSchedule = false; }
     };
     refresh();
     const clock = setInterval(() => setScheduleNow(Date.now()), 30000);
-    const interval = setInterval(refresh, 300000);
+    const interval = setInterval(refresh, 900000);
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onVisible);
-    let stop;
-    pb.collection(collection).subscribe('*', ({ action, record }) => {
-      if (!active || !record) return;
-      const openSchedule = record.scheduledStart && !['delivered', 'pickedup'].includes(record.progress) && !record.entregado;
-      if (openSchedule && action !== 'delete') dispatch(upsertOrder(record));
-      setScheduledRecords((current) => {
-        const rest = current.filter((item) => item.id !== record.id);
-        if (!openSchedule || action === 'delete') return rest.length === current.length ? current : rest;
-        return [...rest, record].sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)));
+    return () => { active = false; clearInterval(clock); clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); };
+  }, [dispatch, isBarista, isTestOrders, isTestMode, showAppOrders]);
+
+  // La suscripción general de Orders ya recibe las actualizaciones de PocketBase.
+  // Reutilizamos esos datos para Programados, evitando una segunda suscripción '*'.
+  useEffect(() => {
+    setScheduledRecords((current) => {
+      const currentById = new Map(current.map((order) => [order.id, order]));
+      (orders || []).forEach((order) => {
+        if (!order?.id || !currentById.has(order.id)) return;
+        if (isScheduledOpen(order)) currentById.set(order.id, order);
+        else currentById.delete(order.id);
       });
-    }).then((unsubscribe) => {
-      if (active) stop = unsubscribe; else unsubscribe();
-    }).catch(() => {});
-    return () => { active = false; clearInterval(clock); clearInterval(interval); stop?.(); document.removeEventListener('visibilitychange', onVisible); };
-  }, [dispatch, isTestOrders, isTestMode]);
+      (orders || []).forEach((order) => {
+        if (order?.id && isScheduledOpen(order)) currentById.set(order.id, order);
+      });
+      const next = [...currentById.values()].sort((a, b) =>
+        String(a.scheduledStart).localeCompare(String(b.scheduledStart))
+      );
+      const unchanged =
+        next.length === current.length && next.every((order, index) => order === current[index]);
+      return unchanged ? current : next;
+    });
+  }, [orders]);
   const simulatedPendingOrder = useSelector((s) => s.actions?.simulatedPendingOrder);
   const [addressQuery, setAddressQuery] = useState('');
   const [orderTypeFilter, setOrderTypeFilter] = useState('pending');
@@ -357,23 +387,35 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
   );
 
   const handleMarkPrepared = useCallback(
-    (orderId) => {
-      localStorage.setItem(`barista-prepared-${orderId}`, 'true');
-      setPreparedOrders((prev) => ({ ...prev, [orderId]: true }));
-      dispatch(setOrderBaristaStatus({ id: orderId, baristaDone: true }));
+    async (orderId) => {
+      try {
+        await dispatch(
+          setOrderBaristaStatus({ id: orderId, baristaDone: true, collection: ORDERS_COLLECTION })
+        ).unwrap();
+        localStorage.setItem(`barista-prepared-${orderId}`, 'true');
+        setPreparedOrders((prev) => ({ ...prev, [orderId]: true }));
+      } catch (error) {
+        console.warn('No se pudo guardar el pedido como listo en PocketBase:', error);
+      }
     },
     [dispatch]
   );
 
   const handleUnmarkPrepared = useCallback(
-    (orderId) => {
-      localStorage.removeItem(`barista-prepared-${orderId}`);
-      setPreparedOrders((prev) => {
-        const updated = { ...prev };
-        delete updated[orderId];
-        return updated;
-      });
-      dispatch(setOrderBaristaStatus({ id: orderId, baristaDone: false }));
+    async (orderId) => {
+      try {
+        await dispatch(
+          setOrderBaristaStatus({ id: orderId, baristaDone: false, collection: ORDERS_COLLECTION })
+        ).unwrap();
+        localStorage.removeItem(`barista-prepared-${orderId}`);
+        setPreparedOrders((prev) => {
+          const updated = { ...prev };
+          delete updated[orderId];
+          return updated;
+        });
+      } catch (error) {
+        console.warn('No se pudo restaurar el pedido en PocketBase:', error);
+      }
     },
     [dispatch]
   );
@@ -552,7 +594,7 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
       return;
     }
     if (isBarista) {
-      dispatch(hydrateAllTodayOrders()).finally(() => setIsInitialLoading(false));
+      dispatch(hydrateAllTodayOrders({ collection: ORDERS_COLLECTION })).finally(() => setIsInitialLoading(false));
       return;
     }
     dispatch(hydrateOrdersFromPocket({ page: 1, perPage: 10 })).finally(() =>
@@ -566,7 +608,13 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
     if (isTestOrders) return;
     let cancelled = false;
     unsubRef.current = null;
-    dispatch(subscribeOrdersRealtime())
+    dispatch(
+      subscribeOrdersRealtime({
+        collection: isBarista ? ORDERS_COLLECTION : undefined,
+        showAppOrders,
+        onlyBarista: isBarista,
+      })
+    )
       .then((action) => {
         const unsub = action?.payload;
         if (typeof unsub !== 'function') return;
@@ -579,10 +627,10 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
       if (typeof unsubRef.current === 'function') unsubRef.current();
       unsubRef.current = null;
     };
-  }, [dispatch, isTestOrders, isTestMode]);
+  }, [dispatch, isBarista, isTestOrders, isTestMode, showAppOrders]);
 
   useEffect(() => {
-    if (isTestOrders) return;
+    if (isTestOrders || isBarista) return;
     const handleOnline = () => {
       dispatch(syncPendingOrders());
       if (navigator.onLine) {
@@ -593,16 +641,16 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
     window.addEventListener('online', handleOnline);
     if (navigator.onLine) dispatch(syncPendingOrders());
     return () => window.removeEventListener('online', handleOnline);
-  }, [dispatch, isTestOrders]);
+  }, [dispatch, isBarista, isTestOrders]);
 
   // Refrescar periódicamente los pedidos pendientes del día en segundo plano
   useEffect(() => {
-    if (isTestOrders) return;
+    if (isTestOrders || isBarista) return;
     const timer = setInterval(() => {
-      if (navigator.onLine && !isBarista && document.visibilityState === 'visible') {
+      if (navigator.onLine && document.visibilityState === 'visible') {
         dispatch(fetchTodayPendingOrders());
       }
-    }, 120000);
+    }, 600000);
     return () => clearInterval(timer);
   }, [dispatch, isBarista, isTestOrders]);
 
@@ -752,8 +800,11 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
     }
     const merged = new Map(sortedTodayOrders.map((order) => [order.id, order]));
     scheduledRecords.forEach((order) => merged.set(order.id, order));
-    return [...merged.values()];
-  }, [sortedTodayOrders, scheduledRecords, isBarista, showMockOrders, isAndroidApp]);
+    const list = [...merged.values()];
+    return !showAppOrders
+      ? list.filter((order) => String(order?.source || '').trim().toLowerCase() !== 'app')
+      : list;
+  }, [sortedTodayOrders, scheduledRecords, showMockOrders, isAndroidApp, showAppOrders]);
 
   const [localChangeTick, setLocalChangeTick] = useState(0);
 
@@ -881,27 +932,30 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
           dir.includes('llevar'));
       const isDelivery = Boolean(dir.trim()) && !isRetiro && !isLocal;
 
-      // filtro por tipo
-      if (
-        orderTypeFilter === 'app' &&
-        String(o?.source || '').trim().toLowerCase() !== 'app'
-      ) {
-        return false;
-      }
-      if (orderTypeFilter === 'take_away' && !isRetiro && !isLocal) return false;
-      if (orderTypeFilter === 'delivery' && !isDelivery) return false;
-      if (orderTypeFilter === 'pending') {
-        const isCounterPickup =
-          isLocal ||
-          (isRetiro && String(o?.source || '').trim().toLowerCase() !== 'app');
-        const isPreparing = String(o?.progress || '').trim().toLowerCase() === 'preparing';
-        const isSent =
-          Boolean(o?.copied) ||
-          copiedIdsSet.has(o?.id) ||
-          ['dispatched', 'delivered', 'pickedup'].includes(
-            String(o?.progress || '').trim().toLowerCase()
-          );
-        if (isCounterPickup || (isSent && !isPreparing)) return false;
+      // Los filtros de delivery pertenecen al tablero de Pedidos. En Barista
+      // deben verse también cafés de salón, retiro y mostrador.
+      if (!isBarista) {
+        if (
+          orderTypeFilter === 'app' &&
+          String(o?.source || '').trim().toLowerCase() !== 'app'
+        ) {
+          return false;
+        }
+        if (orderTypeFilter === 'take_away' && !isRetiro && !isLocal) return false;
+        if (orderTypeFilter === 'delivery' && !isDelivery) return false;
+        if (orderTypeFilter === 'pending') {
+          const isCounterPickup =
+            isLocal ||
+            (isRetiro && String(o?.source || '').trim().toLowerCase() !== 'app');
+          const isPreparing = String(o?.progress || '').trim().toLowerCase() === 'preparing';
+          const isSent =
+            Boolean(o?.copied) ||
+            copiedIdsSet.has(o?.id) ||
+            ['dispatched', 'delivered', 'pickedup'].includes(
+              String(o?.progress || '').trim().toLowerCase()
+            );
+          if (isCounterPickup || (isSent && !isPreparing)) return false;
+        }
       }
 
       // filtro por búsqueda (dirección, #número, nombre, teléfono, productos)
@@ -2225,6 +2279,7 @@ export default function Orders({ isBarista = false, isTestOrders = false }) {
         recipeModalData={recipeModalData}
         onClose={() => setRecipeModalData(null)}
         onSelectSize={(size) => setRecipeModalData((prev) => ({ ...prev, activeSize: size }))}
+        allowEditing={false}
         cafeteriaProducts={cafeteriaProducts}
       />
     </GlobalOrders>

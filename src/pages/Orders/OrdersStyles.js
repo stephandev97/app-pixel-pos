@@ -253,6 +253,8 @@ export const DirCard = styled.div`
   font-weight: 700;
   font-size: 0.95rem;
   box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
 `;
 
 /* Contenedor de lista de productos (dentro de la card) */
@@ -349,10 +351,11 @@ export const BtnFooter = styled.div`
 export const Direccion = styled.span`
   flex: 1;
   min-width: 0;
+  max-width: 100%;
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: #1e293b;
 `;
 

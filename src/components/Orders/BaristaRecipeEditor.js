@@ -211,6 +211,7 @@ export default function BaristaRecipeEditor({
   recipeData,
   onClose,
   onSelectSize,
+  isDev = false,
 }) {
   const [glass, setGlass] = useState('');
   const [ingredients, setIngredients] = useState([]);
@@ -858,7 +859,7 @@ export default function BaristaRecipeEditor({
       {/* Footer con Acciones */}
       <EditorFooter>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {(hasCustomCurrentSize || hasAnyCustom) && (
+          {isDev && (hasCustomCurrentSize || hasAnyCustom) && (
             <button
               type="button"
               onClick={() => handleResetToAI(false)}
@@ -883,7 +884,7 @@ export default function BaristaRecipeEditor({
             </button>
           )}
 
-          {hasAnyCustom && availableSizes.length > 1 && (
+          {isDev && hasAnyCustom && availableSizes.length > 1 && (
             <button
               type="button"
               onClick={() => handleResetToAI(true)}

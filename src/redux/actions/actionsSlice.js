@@ -47,13 +47,23 @@ const INITIAL_STATE = {
       ? localStorage.getItem('show_section_cafe_costs') === 'true'
       : false,
   showTabCafeteria:
-    typeof window !== 'undefined' ? localStorage.getItem('show_tab_cafeteria') === 'true' : false,
+    typeof window !== 'undefined' ? localStorage.getItem('show_tab_cafeteria') !== 'false' : true,
   isTestMode:
     typeof window !== 'undefined' ? localStorage.getItem('is_test_mode') === 'true' : false,
   simulatedPendingOrder:
     typeof window !== 'undefined'
       ? localStorage.getItem('simulated_pending_order') === 'true'
       : false,
+  requireDeliveryAssignment:
+    typeof window !== 'undefined'
+      ? localStorage.getItem('require_delivery_assignment') === 'true'
+      : false,
+  addressAutocompleteEnabled:
+    typeof window !== 'undefined'
+      ? localStorage.getItem('address_autocomplete_enabled') === 'true'
+      : false,
+  showAppOrders:
+    typeof window !== 'undefined' ? localStorage.getItem('show_app_orders') === 'true' : false,
   cupSizesStock: (() => {
     try {
       const raw = typeof window !== 'undefined' ? localStorage.getItem('cup_sizes_stock') : null;
@@ -254,6 +264,34 @@ const actionsSlice = createSlice({
         }
       }
     },
+    toggleRequireDeliveryAssignment: (state, action) => {
+      const next =
+        typeof action?.payload === 'boolean'
+          ? action.payload
+          : !state.requireDeliveryAssignment;
+      state.requireDeliveryAssignment = next;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('require_delivery_assignment', String(next));
+      }
+    },
+    toggleAddressAutocomplete: (state, action) => {
+      const next =
+        typeof action?.payload === 'boolean'
+          ? action.payload
+          : !state.addressAutocompleteEnabled;
+      state.addressAutocompleteEnabled = next;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('address_autocomplete_enabled', String(next));
+      }
+    },
+    toggleShowAppOrders: (state, action) => {
+      const next =
+        typeof action?.payload === 'boolean' ? action.payload : !state.showAppOrders;
+      state.showAppOrders = next;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('show_app_orders', String(next));
+      }
+    },
     setCupSizesStock: (state, action) => {
       state.cupSizesStock = { ...(state.cupSizesStock || {}), ...action.payload };
       if (typeof window !== 'undefined') {
@@ -334,6 +372,9 @@ export const {
   restoreAllHiddenProducts,
   toggleTestMode,
   toggleSimulatedPendingOrder,
+  toggleRequireDeliveryAssignment,
+  toggleAddressAutocomplete,
+  toggleShowAppOrders,
   setLoginIntent,
   toggleDailyStats,
   toggleCafeCosts,

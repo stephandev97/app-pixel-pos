@@ -21,17 +21,20 @@ export const CardProductStyled = styled.div`
   padding: ${(p) => (p.$isElectron ? '12px 14px' : '16px 18px')};
   min-height: ${(p) => (p.$isElectron ? '40px' : '72px')};
   border-radius: 14px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+  background: linear-gradient(135deg, #fff 0%, #fdfdfe 100%);
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 2px 7px rgba(15, 23, 42, 0.045);
   cursor: pointer;
+  position: relative;
+  overflow: hidden;
 
   will-change: transform;
   transform: translateZ(0);
 
   &:hover {
     transform: translateY(-2px);
-    border-color: rgba(0, 0, 0, 0.12);
+    border-color: ${(p) => p.$accent || '#4d0012'};
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.1);
   }
   &:active {
     transform: translateY(0);
@@ -93,7 +96,7 @@ export const CardProductStyled = styled.div`
     height: ${(p) => (p.$isElectron ? '8px' : '10px')};
     border-radius: 50%;
     background: ${(p) => p.$accent || '#111'};
-    box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.04) inset;
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.38) inset, 0 2px 5px rgba(15, 23, 42, 0.14);
     flex: 0 0 ${(p) => (p.$isElectron ? '8px' : '10px')};
   }
   .name {
@@ -281,11 +284,11 @@ export const WindowProductStyled = styled.form`
   max-height: min(630px, 92vh);
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  border-radius: 16px;
+  background: linear-gradient(145deg, #ffffff 0%, #fffafb 100%);
+  border-radius: 20px;
   box-shadow:
-    0 20px 50px rgba(0, 0, 0, 0.22),
-    0 0 0 1px rgba(0, 0, 0, 0.08);
+    0 24px 60px rgba(15, 23, 42, 0.24),
+    0 0 0 1px rgba(77, 0, 18, 0.08);
   overflow: hidden;
   z-index: ${Z_BASE + 1};
   font-family: 'Inter', sans-serif;
@@ -308,7 +311,7 @@ export const WindowProductStyled = styled.form`
     width: min(430px, calc(100vw - var(--sidebar-w, 48px) - 16px));
     max-width: calc(100vw - var(--sidebar-w, 48px) - 16px);
     max-height: 94vh;
-    border-radius: 14px;
+    border-radius: 16px;
   }
 
   @keyframes modalCenterIn {
@@ -332,6 +335,17 @@ export const WindowProductStyled = styled.form`
       transform: translate(-50%, 0) scale(1);
     }
   }
+
+  @keyframes cafeteriaPromptBorder {
+    0%, 100% {
+      border-color: #e6a3ad;
+      box-shadow: 0 0 0 0 rgba(180, 45, 69, 0);
+    }
+    50% {
+      border-color: #a61b36;
+      box-shadow: 0 0 0 3px rgba(180, 45, 69, 0.16);
+    }
+  }
 `;
 
 export const Title = styled.div`
@@ -344,13 +358,13 @@ export const Title = styled.div`
   justify-content: space-between;
   min-height: 46px;
   height: auto;
-  padding: 8px 14px;
-  background: #fff;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 10px 14px;
+  background: linear-gradient(90deg, #ffffff, #fff7f8);
+  border-bottom: 1px solid #f3e3e7;
 
   a {
-    font-size: 16px;
-    font-weight: 800;
+    font-size: 15px;
+    font-weight: 850;
     letter-spacing: -0.02em;
     color: #1e1e2d;
     line-height: 1.15;
@@ -372,7 +386,7 @@ export const BodyScroll = styled.div`
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: #fafbfc;
+  background: linear-gradient(180deg, #fffafb 0%, #f8fafc 100%);
   scrollbar-width: none;
   -ms-overflow-style: none;
   &::-webkit-scrollbar {
@@ -386,11 +400,11 @@ export const Field = styled.div`
   display: grid;
   gap: 4px;
   font-size: 0.95em;
-  background: #fff;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  background: rgba(255, 255, 255, 0.92);
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid #e8e9ef;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.035);
 `;
 
 export const LabelRow = styled.div`
@@ -461,15 +475,16 @@ export const FooterSticky = styled.div`
   flex-shrink: 0;
   margin-top: auto;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  background: #fff;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.94);
+  border-top: 1px solid #f0e1e5;
+  box-shadow: 0 -6px 16px rgba(15, 23, 42, 0.035);
 `;
 
 export const BotonAgregar = styled.button`
   width: 100%;
-  height: 40px;
+  height: 44px;
   border: ${(p) => (p.$isOmitir ? '2px solid #4d0012' : '2px solid transparent')};
-  border-radius: 10px;
+  border-radius: 12px;
   font-weight: 700;
   font-size: ${(p) => (p.$isOmitir ? '13px' : '14px')};
   letter-spacing: -0.01em;
